@@ -81,7 +81,7 @@ static AXVoice *g_voice = NULL;
 static int16_t *g_audio_buf = NULL;
 static volatile uint32_t g_write_frame = 0;
 static volatile int g_audio_running = 0;
-static int g_last_audio_mode = -1; /* -1=unset, 0=DRC only, 1=TV only, 2=muted */
+static int g_last_audio_mode = -1; /* -1=unset, 0=DRC only, 1=TV only, 2=muted, 3=TV+DRC */
 
 /* Lock-free main-thread -> AX-callback audio control state */
 static volatile uint8_t  g_cmd_music = 0;
@@ -93,7 +93,7 @@ static volatile uint32_t g_sfx_head = 0;
 static volatile uint32_t g_sfx_tail = 0;
 
 static uint8_t g_drc_rumble_on = 0;
-static uint8_t g_wii_rumble_on = 0;
+static uint8_t g_wii_rumble_on[2] = { 0, 0 };
 static uint8_t RUMBLE_PATTERN[15] = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
@@ -270,13 +270,12 @@ static void audio_ax_callback(void) {
     g_write_frame = slot;
 }
 
-static void audio_apply_routing(InputMode mode, uint8_t muted) {
-    int want = muted ? 2 : (mode == INPUT_WIIMOTE ? 1 : 0);
+static void audio_apply_routing_raw(int want) {
     if (!g_voice || want == g_last_audio_mode) return;
     g_last_audio_mode = want;
 
-    uint16_t tv_vol  = (want == 1) ? 0x8000 : 0x0000;
-    uint16_t drc_vol = (want == 0) ? 0x8000 : 0x0000;
+    uint16_t tv_vol  = (want == 1 || want == 3) ? 0x8000 : 0x0000;
+    uint16_t drc_vol = (want == 0) ? 0x8000 : (want == 3 ? 0x5000 : 0x0000);
 
     AXVoiceDeviceMixData tv_mix[6];
     AXVoiceDeviceMixData drc_mix[6];
@@ -290,6 +289,18 @@ static void audio_apply_routing(InputMode mode, uint8_t muted) {
 
     AXSetVoiceDeviceMix(g_voice, AX_DEVICE_TYPE_TV, 0, tv_mix);
     AXSetVoiceDeviceMix(g_voice, AX_DEVICE_TYPE_DRC, 0, drc_mix);
+}
+
+static void audio_apply_routing(const Game *g) {
+    int want;
+    if (g->muted) {
+        want = 2;
+    } else if (g->num_players == 2) {
+        want = (g->p2_setup == P2_SETUP_GAMEPAD_WIIMOTE) ? 3 : 1;
+    } else {
+        want = (g->input_mode == INPUT_WIIMOTE) ? 1 : 0;
+    }
+    audio_apply_routing_raw(want);
 }
 
 static void audio_wiiu_init(void) {
@@ -331,7 +342,7 @@ static void audio_wiiu_init(void) {
     g_sfx_head = 0;
     g_sfx_tail = 0;
     g_last_audio_mode = -1;
-    audio_apply_routing(INPUT_TOUCH, 0);
+    audio_apply_routing_raw(0);
 
     g_audio_running = 1;
     OSMemoryBarrier();
@@ -358,15 +369,21 @@ static void audio_wiiu_shutdown(void) {
 /* Quick hash of DRC status dashboard fields so we only re-render it when it changes */
 static uint32_t drc_status_hash(const Game *g) {
     uint32_t h = 2166136261u;
-    int i;
+    int i, pid;
+    h = (h ^ (uint32_t)g->num_players) * 16777619u;
+    h = (h ^ (uint32_t)g->p2_setup) * 16777619u;
     h = (h ^ (uint32_t)g->mode) * 16777619u;
     h = (h ^ (uint32_t)g->round_num) * 16777619u;
     h = (h ^ (uint32_t)g->cur_loc) * 16777619u;
-    h = (h ^ (uint32_t)g->ammo) * 16777619u;
-    h = (h ^ (uint32_t)(g->reload_timer > 0 ? 1u : 0u)) * 16777619u;
-    h = (h ^ (uint32_t)(g->ammo == 0 ? (((g->frame & 10u) < 5u) ? 1u : 0u) : 0u)) * 16777619u;
-    h = (h ^ g->score) * 16777619u;
-    h = (h ^ (uint32_t)game_streak_mult(g->streak)) * 16777619u;
+    for (pid = 0; pid < 2; pid++) {
+        const PlayerState *pl = &g->p[pid];
+        h = (h ^ (uint32_t)pl->ammo) * 16777619u;
+        h = (h ^ (uint32_t)(pl->reload_timer > 0 ? 1u : 0u)) * 16777619u;
+        h = (h ^ (uint32_t)(pl->ammo == 0 ? (((g->frame & 10u) < 5u) ? 1u : 0u) : 0u)) * 16777619u;
+        h = (h ^ pl->score) * 16777619u;
+        h = (h ^ (uint32_t)game_streak_mult(pl->streak)) * 16777619u;
+        h = (h ^ (uint32_t)pl->hits) * 16777619u;
+    }
     h = (h ^ (uint32_t)((g->blitz_timer + 59) / 60)) * 16777619u;
     h = (h ^ (uint32_t)g->boss.hp) * 16777619u;
     h = (h ^ (uint32_t)g->player_hp) * 16777619u;
@@ -410,7 +427,8 @@ int main(int argc, char **argv) {
     game_init(&g, &loaded);
 
     uint8_t prev_touch = 0;
-    float prev_wii_x = 0.0f, prev_wii_y = 0.0f;
+    float prev_wii_x[2] = { 0.0f, 0.0f };
+    float prev_wii_y[2] = { 0.0f, 0.0f };
     int game_slot = 0;
     uint32_t last_drc_hash = 0;
     int drc_hash_valid = 0;
@@ -459,31 +477,41 @@ int main(int argc, char **argv) {
             if (vpad.trigger & VPAD_BUTTON_PLUS) in.pause_pressed = 1;
         }
 
-        /* 2. Read Wii Remote (KPAD) IR pointer + B (fire) / A (reload) / + (pause) */
-        KPADStatus kpad;
-        memset(&kpad, 0, sizeof(kpad));
-        KPADError kpad_err = KPAD_ERROR_OK;
-        if (KPADReadEx(WPAD_CHAN_0, &kpad, 1, &kpad_err) > 0 && kpad_err == KPAD_ERROR_OK) {
-            if (kpad.posValid > 0) {
-                int wx = (int)((kpad.pos.x * 0.5f + 0.5f) * (float)FB_W);
-                int wy = (int)((kpad.pos.y * 0.5f + 0.5f) * (float)FB_H);
-                if (wx < 0) wx = 0;
-                if (wx >= FB_W) wx = FB_W - 1;
-                if (wy < 0) wy = 0;
-                if (wy >= FB_H) wy = FB_H - 1;
-                in.wii_x = (int16_t)wx;
-                in.wii_y = (int16_t)wy;
-                in.wii_valid = 1;
-                if (fabsf(kpad.pos.x - prev_wii_x) > 0.03f || fabsf(kpad.pos.y - prev_wii_y) > 0.03f) {
-                    in.wii_activity = 1;
-                    prev_wii_x = kpad.pos.x;
-                    prev_wii_y = kpad.pos.y;
-                }
+        /* 2. Read Wii Remotes 1 & 2 (WPAD_CHAN_0, WPAD_CHAN_1) */
+        for (int ch = 0; ch < 2; ch++) {
+            WPADChan wch = (ch == 0) ? WPAD_CHAN_0 : WPAD_CHAN_1;
+            WPADExtensionType ext;
+            WPADError perr = WPADProbe(wch, &ext);
+            if (perr == WPAD_ERROR_NONE) {
+                in.wii[ch].connected = 1;
             }
-            if (kpad.trigger != 0) in.wii_activity = 1;
-            if (kpad.trigger & WPAD_BUTTON_B) in.wii_fire = 1;
-            if (kpad.trigger & WPAD_BUTTON_A) in.wii_reload = 1;
-            if (kpad.trigger & WPAD_BUTTON_PLUS) in.wii_pause = 1;
+            KPADStatus kpad;
+            memset(&kpad, 0, sizeof(kpad));
+            KPADError kpad_err = KPAD_ERROR_OK;
+            if (KPADReadEx(wch, &kpad, 1, &kpad_err) > 0 && kpad_err == KPAD_ERROR_OK) {
+                in.wii[ch].connected = 1;
+                if (kpad.posValid > 0) {
+                    int wx = (int)((kpad.pos.x * 0.5f + 0.5f) * (float)FB_W);
+                    int wy = (int)((kpad.pos.y * 0.5f + 0.5f) * (float)FB_H);
+                    if (wx < 0) wx = 0;
+                    if (wx >= FB_W) wx = FB_W - 1;
+                    if (wy < 0) wy = 0;
+                    if (wy >= FB_H) wy = FB_H - 1;
+                    in.wii[ch].x = (int16_t)wx;
+                    in.wii[ch].y = (int16_t)wy;
+                    in.wii[ch].valid = 1;
+                    if (fabsf(kpad.pos.x - prev_wii_x[ch]) > 0.03f ||
+                        fabsf(kpad.pos.y - prev_wii_y[ch]) > 0.03f) {
+                        in.wii[ch].activity = 1;
+                        prev_wii_x[ch] = kpad.pos.x;
+                        prev_wii_y[ch] = kpad.pos.y;
+                    }
+                }
+                if (kpad.trigger != 0) in.wii[ch].activity = 1;
+                if (kpad.trigger & WPAD_BUTTON_B) in.wii[ch].fire = 1;
+                if (kpad.trigger & WPAD_BUTTON_A) in.wii[ch].reload = 1;
+                if (kpad.trigger & WPAD_BUTTON_PLUS) in.wii[ch].pause = 1;
+            }
         }
 
         /* 3. Step game engine at exact real-time 60 Hz (max 4 substeps/frame) */
@@ -493,10 +521,8 @@ int main(int argc, char **argv) {
             in.pressed = 0;
             in.reload_pressed = 0;
             in.pause_pressed = 0;
-            in.wii_fire = 0;
-            in.wii_reload = 0;
-            in.wii_pause = 0;
-            in.wii_activity = 0;
+            in.wii[0].fire = 0; in.wii[0].reload = 0; in.wii[0].pause = 0; in.wii[0].activity = 0;
+            in.wii[1].fire = 0; in.wii[1].reload = 0; in.wii[1].pause = 0; in.wii[1].activity = 0;
             accum_us -= STEP_US;
             steps++;
         }
@@ -513,9 +539,9 @@ int main(int argc, char **argv) {
         while ((sfx_id = game_pop_sfx(&g)) != SFX_NONE) {
             audio_push_sfx(sfx_id);
         }
-        audio_apply_routing(g.input_mode, g.muted);
+        audio_apply_routing(&g);
 
-        /* 4. Rumble motors (always stopped promptly on expiry!) */
+        /* 4. Independent rumble motors (GamePad + Wii Remote 1 + Wii Remote 2) */
         if (g.rumble_drc > 0 && !g_drc_rumble_on) {
             VPADControlMotor(VPAD_CHAN_0, RUMBLE_PATTERN, 120);
             g_drc_rumble_on = 1;
@@ -523,15 +549,18 @@ int main(int argc, char **argv) {
             VPADStopMotor(VPAD_CHAN_0);
             g_drc_rumble_on = 0;
         }
-        if (g.rumble_wii > 0 && !g_wii_rumble_on) {
-            WPADControlMotor(WPAD_CHAN_0, TRUE);
-            g_wii_rumble_on = 1;
-        } else if (g.rumble_wii == 0 && g_wii_rumble_on) {
-            WPADControlMotor(WPAD_CHAN_0, FALSE);
-            g_wii_rumble_on = 0;
+        for (int ch = 0; ch < 2; ch++) {
+            WPADChan wch = (ch == 0) ? WPAD_CHAN_0 : WPAD_CHAN_1;
+            if (g.rumble_wii[ch] > 0 && !g_wii_rumble_on[ch]) {
+                WPADControlMotor(wch, TRUE);
+                g_wii_rumble_on[ch] = 1;
+            } else if (g.rumble_wii[ch] == 0 && g_wii_rumble_on[ch]) {
+                WPADControlMotor(wch, FALSE);
+                g_wii_rumble_on[ch] = 0;
+            }
         }
 
-        /* 5. Persist high score if updated */
+        /* 5. Persist high score / boss unlock if updated */
         if (g.save_dirty) {
             save_store(&g.save);
             g.save_dirty = 0;
@@ -544,7 +573,22 @@ int main(int argc, char **argv) {
 
         const GX2Texture *tv_tex;
         const GX2Texture *drc_tex;
-        if (g.input_mode == INPUT_TOUCH) {
+        if (g.num_players == 2) {
+            tv_tex = &tex_game[game_slot];
+            int in_menu = (g.state == ST_TITLE || g.state == ST_LOC_SELECT);
+            if (in_menu || g.p2_setup == P2_SETUP_GAMEPAD_WIIMOTE) {
+                drc_tex = &tex_game[game_slot];
+            } else {
+                uint32_t h = drc_status_hash(&g);
+                if (!drc_hash_valid || h != last_drc_hash) {
+                    gfx_render_drc_status(&g, fb_drc_status);
+                    upload_fb_texture(&tex_drc_status, fb_drc_status);
+                    last_drc_hash = h;
+                    drc_hash_valid = 1;
+                }
+                drc_tex = &tex_drc_status;
+            }
+        } else if (g.input_mode == INPUT_TOUCH) {
             tv_tex = &tex_standby;
             drc_tex = &tex_game[game_slot];
         } else {
@@ -575,9 +619,10 @@ int main(int argc, char **argv) {
         GX2WaitForFlip();
     }
 
-    /* Clean shutdown: stop motors immediately so nothing stays stuck vibrating! */
+    /* Clean shutdown: stop all motors immediately so nothing stays stuck vibrating! */
     VPADStopMotor(VPAD_CHAN_0);
     WPADControlMotor(WPAD_CHAN_0, FALSE);
+    WPADControlMotor(WPAD_CHAN_1, FALSE);
     audio_wiiu_shutdown();
     gpu_quad_shutdown();
     KPADShutdown();

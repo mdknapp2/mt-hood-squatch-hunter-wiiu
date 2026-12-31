@@ -12,7 +12,7 @@
 typedef enum {
     MODE_TOUR_1SQ = 0,  /* Classic 1-Sasquatch 4-location tour -> Summit Ridge Boss Finale */
     MODE_TOUR_2SQ = 1,  /* Classic 2-Sasquatch 4-location tour -> Summit Ridge Boss Finale */
-    MODE_BLITZ    = 2,  /* 60-Second 'Squatch Blitz high-score rush */
+    MODE_BLITZ    = 2,  /* 60-Second 'Squatch Blitz high-score rush (or 2P Versus!) */
     MODE_BOSS     = 3   /* Direct Summit Ridge Alpha 'Squatch Boss battle (from Location Select) */
 } GameMode;
 
@@ -42,11 +42,17 @@ typedef enum {
 
 #define NUM_TOUR_LOCATIONS 4
 
-/* Hybrid input mode */
+/* Hybrid input mode (1P) */
 typedef enum {
     INPUT_TOUCH = 0,    /* Gameplay on DRC (GamePad), standby on TV, GamePad audio */
     INPUT_WIIMOTE = 1   /* Gameplay on TV, status dashboard on DRC, TV audio */
 } InputMode;
+
+/* 2-Player controller setup (auto-detected) */
+typedef enum {
+    P2_SETUP_DUAL_WIIMOTE = 0,    /* P1=Wii Remote 1, P2=Wii Remote 2 on TV; GamePad=2P Dashboard */
+    P2_SETUP_GAMEPAD_WIIMOTE = 1  /* P1=GamePad Touch, P2=1 Wii Remote; live gameplay on BOTH screens */
+} TwoPlayerSetup;
 
 /* Target entity types */
 typedef enum {
@@ -110,6 +116,7 @@ typedef enum {
 #define MAX_RIPPLES     4
 
 #define BOSS_MAX_HP     15
+#define BOSS_MAX_HP_2P  24
 #define PLAYER_MAX_HP   3
 #define BLITZ_FRAMES    (60 * 60) /* 60.0 seconds @ 60 Hz */
 
@@ -118,18 +125,22 @@ typedef enum {
 #define SAVE_FLAG_BOSS_UNLOCKED 0x00000001u
 
 typedef struct {
-    int16_t  x, y;          /* Logical 427x240 touch position */
-    uint8_t  down;          /* Touch currently held */
-    uint8_t  pressed;       /* Rising-edge tap (debounced) */
-    uint8_t  reload_pressed;/* ZL / ZR edge */
-    uint8_t  pause_pressed; /* + / Start edge */
+    int16_t  x, y;          /* Logical 427x240 Wii Remote IR cursor */
+    uint8_t  valid;         /* IR pointer valid */
+    uint8_t  connected;     /* Controller currently paired/active */
+    uint8_t  fire;          /* Wii Remote B rising edge */
+    uint8_t  reload;        /* Wii Remote A rising edge */
+    uint8_t  pause;         /* Wii Remote + rising edge */
+    uint8_t  activity;      /* Pointer moved > threshold or any Wii Remote button pressed */
+} WiimoteInput;
 
-    int16_t  wii_x, wii_y;  /* Logical 427x240 Wii Remote IR cursor */
-    uint8_t  wii_valid;     /* IR pointer valid */
-    uint8_t  wii_fire;      /* Wii Remote B rising edge */
-    uint8_t  wii_reload;    /* Wii Remote A rising edge */
-    uint8_t  wii_pause;     /* Wii Remote + rising edge */
-    uint8_t  wii_activity;  /* Pointer moved > threshold or any Wii Remote button pressed */
+typedef struct {
+    int16_t      x, y;          /* Logical 427x240 GamePad touch position */
+    uint8_t      down;          /* Touch currently held */
+    uint8_t      pressed;       /* Rising-edge tap (debounced) */
+    uint8_t      reload_pressed;/* ZL / ZR edge */
+    uint8_t      pause_pressed; /* + / Start edge */
+    WiimoteInput wii[2];        /* WPAD_CHAN_0 and WPAD_CHAN_1 */
 } InputFrame;
 
 typedef struct {
@@ -139,6 +150,19 @@ typedef struct {
     uint32_t hi_blitz;
     uint32_t flags;         /* SAVE_FLAG_* bitmask */
 } SaveData;
+
+typedef struct {
+    uint32_t score;
+    uint8_t  ammo;
+    uint8_t  reload_timer;  /* >0 means reloading */
+    uint8_t  empty_flash;   /* >0 flashes RELOAD warning */
+    uint8_t  streak;        /* Consecutive clean Sasquatch hits */
+    uint8_t  max_streak;
+    uint16_t hits;          /* Personal hit count (Blitz VS / stats) */
+    int16_t  aim_x, aim_y;
+    uint8_t  aim_visible;
+    uint8_t  touch_debounce;
+} PlayerState;
 
 typedef struct {
     uint8_t  active;
@@ -171,7 +195,7 @@ typedef struct {
     uint8_t  hp;
     uint8_t  max_hp;
     uint8_t  state;         /* BossState */
-    uint8_t  enraged;       /* 1 when hp <= 5 */
+    uint8_t  enraged;       /* 1 when hp <= threshold */
     uint8_t  flash;         /* Hit flash frames */
     uint8_t  anim;
     uint16_t timer;
@@ -202,6 +226,7 @@ typedef struct {
     int16_t  x, y;
     uint8_t  age;
     uint8_t  hit;
+    uint8_t  owner;         /* 0=P1 (gold/white), 1=P2 (cyan) */
 } TapRipple;
 
 typedef struct {
@@ -209,11 +234,16 @@ typedef struct {
 } Rect;
 
 typedef struct {
-    GameMode  mode;
-    GameState state;
-    InputMode input_mode;
-    uint8_t   paused;
-    uint8_t   muted;
+    GameMode       mode;
+    GameState      state;
+    InputMode      input_mode;
+    uint8_t        num_players;        /* 1 or 2 */
+    TwoPlayerSetup p2_setup;
+    uint8_t        p2_prefer_gamepad;  /* Set if players opt to put P1 on GamePad in 2P */
+    uint8_t        p2_wii_chan;        /* 0 or 1: which WPAD channel drives P2 in GamePad+Wiimote */
+    uint8_t        wii_connected[2];
+    uint8_t        paused;
+    uint8_t        muted;
 
     uint8_t   two_squatch;
     LocationId cur_loc;
@@ -228,7 +258,6 @@ typedef struct {
 
     /* 60-Second Blitz mode */
     uint16_t  blitz_timer;      /* Counts down from BLITZ_FRAMES to 0 */
-    uint16_t  blitz_hits;
     uint8_t   blitz_last_sec;
 
     /* Summit Ridge Boss Finale */
@@ -238,25 +267,15 @@ typedef struct {
     uint8_t   hurt_flash;       /* Red screen damage flash */
     uint8_t   boss_just_unlocked;
 
-    /* 6-shot magazine & reload */
-    uint8_t   ammo;
-    uint8_t   reload_timer;     /* >0 means reloading */
-    uint8_t   empty_flash;      /* >0 flashes RELOAD warning */
+    /* Symmetric per-player state (p[0] = P1, p[1] = P2) */
+    PlayerState p[2];
+
     uint8_t   muzzle_flash;     /* Brief screen impact flash */
     uint8_t   sky_warn;         /* Pink escape tint */
-
-    /* Score & streak */
-    uint32_t  score;
-    uint8_t   streak;           /* Consecutive clean Sasquatch hits */
-    uint8_t   max_streak;
     uint8_t   decoy_hit_wave;
+
     SaveData  save;
     uint8_t   save_dirty;
-
-    /* Active cursor / aim tracking */
-    int16_t   aim_x, aim_y;
-    uint8_t   aim_visible;
-    uint8_t   touch_debounce;
 
     /* Frame counter & RNG */
     uint32_t  frame;
@@ -264,7 +283,7 @@ typedef struct {
 
     /* Rumble request frames (consumed by platform backend) */
     uint8_t   rumble_drc;
-    uint8_t   rumble_wii;
+    uint8_t   rumble_wii[2];
 
     /* Pending audio cues (consumed by platform / synth) */
     uint8_t   pending_sfx[4];
@@ -289,10 +308,13 @@ typedef struct {
 } Game;
 
 /* Shared UI Button rects (logical 427x240) */
+extern const Rect BTN_TITLE_P1;
+extern const Rect BTN_TITLE_P2;
 extern const Rect BTN_TITLE_1SQ;
 extern const Rect BTN_TITLE_2SQ;
 extern const Rect BTN_TITLE_BLITZ;
 extern const Rect BTN_TITLE_LOC;
+extern const Rect BTN_TITLE_LOC_2P;
 extern const Rect BTN_TITLE_MUTE;
 
 extern const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS];
@@ -300,12 +322,15 @@ extern const Rect BTN_LOC_SUMMIT;
 extern const Rect BTN_LOC_BACK;
 
 extern const Rect BTN_HUD_AMMO;
+extern const Rect BTN_HUD_AMMO_2P;
 extern const Rect BTN_HUD_PAUSE;
 extern const Rect BTN_HUD_MUTE;
 
 extern const Rect BTN_PAUSE_RESUME;
 extern const Rect BTN_PAUSE_MUTE;
 extern const Rect BTN_PAUSE_TITLE;
+
+extern const Rect BTN_DRC_SWITCH_P1;
 
 void game_init(Game *g, const SaveData *loaded_save);
 void game_step(Game *g, const InputFrame *in);

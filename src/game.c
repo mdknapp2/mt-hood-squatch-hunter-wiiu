@@ -3,14 +3,17 @@
 #include <string.h>
 
 /* ============================================================================
- * Shared UI Button Rectangles (logical 427x240)
+ * Shared UI Button Rectangles (logical 427x240, zero overlaps)
  * ============================================================================ */
 
-const Rect BTN_TITLE_1SQ   = {  44, 158, 164, 24 };
-const Rect BTN_TITLE_2SQ   = { 219, 158, 164, 24 };
-const Rect BTN_TITLE_BLITZ = {  44, 188, 114, 24 };
-const Rect BTN_TITLE_LOC   = { 165, 188, 126, 24 };
-const Rect BTN_TITLE_MUTE  = { 298, 188,  85, 24 };
+const Rect BTN_TITLE_P1     = { 103, 144, 106, 21 };
+const Rect BTN_TITLE_P2     = { 218, 144, 106, 21 };
+const Rect BTN_TITLE_1SQ    = {  44, 169, 164, 22 };
+const Rect BTN_TITLE_2SQ    = { 219, 169, 164, 22 };
+const Rect BTN_TITLE_BLITZ  = {  44, 195, 114, 21 };
+const Rect BTN_TITLE_LOC    = { 165, 195, 126, 21 };
+const Rect BTN_TITLE_LOC_2P = {  44, 195, 247, 21 };
+const Rect BTN_TITLE_MUTE   = { 298, 195,  85, 21 };
 
 const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS] = {
     {  26,  48, 180, 58 }, /* Trillium Lake */
@@ -21,13 +24,16 @@ const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS] = {
 const Rect BTN_LOC_SUMMIT = {  26, 176, 270, 32 };
 const Rect BTN_LOC_BACK   = { 304, 176,  97, 32 };
 
-const Rect BTN_HUD_AMMO  = {   6, 196,  92, 40 };
-const Rect BTN_HUD_PAUSE = { 342,   6,  38, 18 };
-const Rect BTN_HUD_MUTE  = { 384,   6,  37, 18 };
+const Rect BTN_HUD_AMMO    = {   6, 196,  92, 40 };
+const Rect BTN_HUD_AMMO_2P = {   4, 195, 128, 42 };
+const Rect BTN_HUD_PAUSE   = { 342,   6,  38, 18 };
+const Rect BTN_HUD_MUTE    = { 384,   6,  37, 18 };
 
 const Rect BTN_PAUSE_RESUME = { 133,  92, 161, 26 };
 const Rect BTN_PAUSE_MUTE   = { 133, 126, 161, 26 };
 const Rect BTN_PAUSE_TITLE  = { 133, 160, 161, 26 };
+
+const Rect BTN_DRC_SWITCH_P1 = {  76, 194, 275, 28 };
 
 /* Sprite logical dimensions (w=28, h=38) + generous touch padding (+6 logical = +12 DRC px!) */
 #define ENT_W  28
@@ -36,6 +42,18 @@ const Rect BTN_PAUSE_TITLE  = { 133, 160, 161, 26 };
 #define BOSS_H 56
 #define HIT_PAD_TOUCH 6
 #define HIT_PAD_WII   5
+
+#define COL_P1_POPUP 0xFFE066FFu
+#define COL_P2_POPUP 0x5CE6FFFFu
+
+/* Per-frame resolved input for one player */
+typedef struct {
+    uint8_t fire;
+    int16_t x, y;
+    int     pad;
+    uint8_t reload;
+    uint8_t pause;
+} PlayerAct;
 
 /* ============================================================================
  * Helpers
@@ -99,12 +117,29 @@ uint8_t game_streak_mult(uint8_t streak) {
     return 1;
 }
 
-static void add_rumble(Game *g, uint8_t frames) {
-    if (g->input_mode == INPUT_TOUCH) {
-        if (frames > g->rumble_drc) g->rumble_drc = frames;
+static void add_rumble(Game *g, int pid, uint8_t frames) {
+    if (g->num_players == 1) {
+        if (g->input_mode == INPUT_TOUCH) {
+            if (frames > g->rumble_drc) g->rumble_drc = frames;
+        } else {
+            if (frames > g->rumble_wii[0]) g->rumble_wii[0] = frames;
+        }
+    } else if (g->p2_setup == P2_SETUP_DUAL_WIIMOTE) {
+        int ch = (pid == 0) ? 0 : 1;
+        if (frames > g->rumble_wii[ch]) g->rumble_wii[ch] = frames;
     } else {
-        if (frames > g->rumble_wii) g->rumble_wii = frames;
+        if (pid == 0) {
+            if (frames > g->rumble_drc) g->rumble_drc = frames;
+        } else {
+            int ch = g->p2_wii_chan ? 1 : 0;
+            if (frames > g->rumble_wii[ch]) g->rumble_wii[ch] = frames;
+        }
     }
+}
+
+static void add_rumble_all(Game *g, uint8_t frames) {
+    add_rumble(g, 0, frames);
+    if (g->num_players == 2) add_rumble(g, 1, frames);
 }
 
 static void spawn_popup(Game *g, int16_t x, int16_t y, const char *txt, uint32_t color) {
@@ -122,7 +157,7 @@ static void spawn_popup(Game *g, int16_t x, int16_t y, const char *txt, uint32_t
     }
 }
 
-static void spawn_ripple(Game *g, int16_t x, int16_t y, uint8_t hit) {
+static void spawn_ripple(Game *g, int16_t x, int16_t y, uint8_t hit, uint8_t owner) {
     int i;
     for (i = 0; i < MAX_RIPPLES; i++) {
         if (!g->ripples[i].active) {
@@ -131,6 +166,7 @@ static void spawn_ripple(Game *g, int16_t x, int16_t y, uint8_t hit) {
             g->ripples[i].y = y;
             g->ripples[i].age = 0;
             g->ripples[i].hit = hit;
+            g->ripples[i].owner = owner;
             return;
         }
     }
@@ -155,7 +191,9 @@ static void spawn_burst(Game *g, int16_t x, int16_t y, uint32_t c1, uint32_t c2,
     }
 }
 
-static void update_high_score(Game *g) {
+static void update_high_score(Game *g, int pid) {
+    /* Only record solo high scores so 2P double firepower doesn't skew 1P records */
+    if (g->num_players != 1 || pid != 0) return;
     uint32_t *hi;
     if (g->mode == MODE_BLITZ) {
         hi = &g->save.hi_blitz;
@@ -164,19 +202,34 @@ static void update_high_score(Game *g) {
     } else {
         hi = &g->save.hi_1sq;
     }
-    if (g->score > *hi) {
-        *hi = g->score;
+    if (g->p[0].score > *hi) {
+        *hi = g->p[0].score;
         g->save_dirty = 1;
     }
 }
 
-static void start_reload(Game *g) {
-    if (g->reload_timer > 0) return;
-    if (g->ammo >= MAG_SIZE) return;
-    g->reload_timer = RELOAD_FRAMES;
-    g->empty_flash = 0;
+static void reset_players(Game *g) {
+    int i;
+    for (i = 0; i < 2; i++) {
+        int16_t ax = g->p[i].aim_x;
+        int16_t ay = g->p[i].aim_y;
+        uint8_t av = g->p[i].aim_visible;
+        memset(&g->p[i], 0, sizeof(g->p[i]));
+        g->p[i].ammo = MAG_SIZE;
+        g->p[i].aim_x = ax;
+        g->p[i].aim_y = ay;
+        g->p[i].aim_visible = av;
+    }
+}
+
+static void start_reload(Game *g, int pid) {
+    PlayerState *pl = &g->p[pid];
+    if (pl->reload_timer > 0) return;
+    if (pl->ammo >= MAG_SIZE) return;
+    pl->reload_timer = RELOAD_FRAMES;
+    pl->empty_flash = 0;
     push_sfx(g, SFX_RELOAD);
-    add_rumble(g, 5);
+    add_rumble(g, pid, 5);
 }
 
 static void enter_title(Game *g) {
@@ -185,8 +238,11 @@ static void enter_title(Game *g) {
     g->music_track = 1;
     g->sky_warn = 0;
     g->hurt_flash = 0;
-    g->reload_timer = 0;
-    g->empty_flash = 0;
+    g->p2_prefer_gamepad = 0;
+    g->p[0].reload_timer = 0;
+    g->p[0].empty_flash = 0;
+    g->p[1].reload_timer = 0;
+    g->p[1].empty_flash = 0;
     g->title_sq_x = 56;
     g->title_sq_dir = 0;
     g->title_sq_pause = 0;
@@ -198,11 +254,17 @@ static void enter_title(Game *g) {
 }
 
 static void enter_boss_finale(Game *g) {
+    int i;
+    int is_2p = (g->num_players == 2);
+    uint8_t max_hp = is_2p ? BOSS_MAX_HP_2P : BOSS_MAX_HP;
+
     g->cur_loc = LOC_SUMMIT;
     g->loc_changed = 1;
-    g->ammo = MAG_SIZE;
-    g->reload_timer = 0;
-    g->empty_flash = 0;
+    for (i = 0; i < 2; i++) {
+        g->p[i].ammo = MAG_SIZE;
+        g->p[i].reload_timer = 0;
+        g->p[i].empty_flash = 0;
+    }
     g->sky_warn = 0;
     g->hurt_flash = 0;
     g->player_hp = PLAYER_MAX_HP;
@@ -220,36 +282,33 @@ static void enter_boss_finale(Game *g) {
     g->boss.y = 92;
     g->boss.vx = 2;
     g->boss.dir = 0;
-    g->boss.hp = BOSS_MAX_HP;
-    g->boss.max_hp = BOSS_MAX_HP;
+    g->boss.hp = max_hp;
+    g->boss.max_hp = max_hp;
     g->boss.state = BOSS_ST_ROAM;
     g->boss.timer = 75;
-    g->boss.throw_cd = 68;
+    g->boss.throw_cd = is_2p ? 56 : 68;
 
     g->state = ST_BOSS_INTRO;
     g->state_timer = 115;
     push_sfx(g, SFX_BOSS_ROAR);
-    add_rumble(g, 14);
+    add_rumble_all(g, 14);
 }
 
 static void start_game(Game *g, LocationId loc, GameMode mode) {
     g->mode = mode;
-    g->two_squatch = (mode == MODE_TOUR_2SQ || mode == MODE_BLITZ) ? 1 : 0;
+    if (g->num_players == 2 && mode == MODE_TOUR_1SQ) {
+        g->mode = MODE_TOUR_2SQ;
+    }
+    g->two_squatch = (g->num_players == 2 || g->mode == MODE_TOUR_2SQ || g->mode == MODE_BLITZ) ? 1 : 0;
     g->cur_loc = (loc < NUM_TOUR_LOCATIONS) ? loc : LOC_TRILLIUM;
     g->loc_changed = 1;
     g->round_num = 1;
-    g->score = 0;
-    g->streak = 0;
-    g->max_streak = 0;
-    g->ammo = MAG_SIZE;
-    g->reload_timer = 0;
-    g->empty_flash = 0;
+    reset_players(g);
     g->hurt_flash = 0;
     g->paused = 0;
     g->music_track = 0;
     g->sky_warn = 0;
     g->blitz_timer = BLITZ_FRAMES;
-    g->blitz_hits = 0;
     g->blitz_last_sec = 60;
     g->player_hp = PLAYER_MAX_HP;
     memset(g->snowballs, 0, sizeof(g->snowballs));
@@ -257,7 +316,7 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
     memset(g->popups, 0, sizeof(g->popups));
     memset(g->ripples, 0, sizeof(g->ripples));
 
-    if (mode == MODE_BOSS) {
+    if (g->mode == MODE_BOSS) {
         enter_boss_finale(g);
     } else {
         g->state = ST_ROUND_INIT;
@@ -326,9 +385,10 @@ static void spawn_wave(Game *g) {
         e->sub_timer = is_blitz ? 18 : 26;
     }
 
-    /* Friendly decoy (~50% in Tour, ~40% in Blitz) */
-    if ((!is_blitz && ((rng_next(g) & 1) == 0 || g->wave_idx == 1 || g->wave_idx == 4)) ||
-        (is_blitz && (rng_next(g) % 5) < 2)) {
+    /* Friendly decoy (~50% in Tour, ~40% in 1P Blitz / ~60% in 2P Blitz VS!) */
+    int spawn_decoy = (!is_blitz && ((rng_next(g) & 1) == 0 || g->wave_idx == 1 || g->wave_idx == 4)) ||
+                      (is_blitz && (rng_next(g) % 5) < (g->num_players == 2 ? 3 : 2));
+    if (spawn_decoy) {
         Entity *d = &g->ents[2];
         uint32_t r = rng_next(g);
         d->active = 1;
@@ -349,26 +409,28 @@ static void spawn_wave(Game *g) {
     g->state = ST_WAVE_PLAY;
 }
 
-static void handle_shot(Game *g, int16_t tx, int16_t ty, int pad) {
+static void handle_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) {
+    PlayerState *pl = &g->p[pid];
+    int is_2p = (g->num_players == 2);
     int i;
     int hit_idx = -1;
     int hit_decoy = 0;
 
-    if (g->reload_timer > 0) {
+    if (pl->reload_timer > 0) {
         push_sfx(g, SFX_EMPTY);
         return;
     }
-    if (g->ammo == 0) {
-        g->empty_flash = 48;
+    if (pl->ammo == 0) {
+        pl->empty_flash = 48;
         push_sfx(g, SFX_EMPTY);
-        spawn_ripple(g, tx, ty, 0);
+        spawn_ripple(g, tx, ty, 0, (uint8_t)pid);
         return;
     }
 
-    g->ammo--;
+    pl->ammo--;
     g->muzzle_flash = 3;
     push_sfx(g, SFX_SHOT);
-    add_rumble(g, 5);
+    add_rumble(g, pid, 5);
 
     /* Reject hit if player tapped deep behind opaque foreground cover! */
     int tapped_cover = gfx_is_fg_solid(g->cur_loc, tx, ty);
@@ -393,20 +455,22 @@ static void handle_shot(Game *g, int16_t tx, int16_t ty, int pad) {
 
     if (hit_idx >= 0) {
         Entity *e = &g->ents[hit_idx];
-        spawn_ripple(g, tx, ty, 1);
+        spawn_ripple(g, tx, ty, 1, (uint8_t)pid);
 
         if (hit_decoy) {
-            /* OOPS! Friendly Oregon hiker or black bear! */
+            char buf[16];
             e->state = SQ_HIT;
             e->sub_timer = 28;
-            g->streak = 0;
+            pl->streak = 0;
             g->decoy_hit_wave = 1;
-            if (g->score >= 500) g->score -= 500;
-            else g->score = 0;
+            if (pl->score >= 500) pl->score -= 500;
+            else pl->score = 0;
             push_sfx(g, SFX_DECOY);
-            add_rumble(g, 14);
+            add_rumble(g, pid, 14);
             spawn_burst(g, tx, ty, 0xFF5A5AFFu, 0xFFE066FFu, 14);
-            spawn_popup(g, (int16_t)(e->x - 4), (int16_t)(e->y - 8), "-500 DECOY!", 0xFF6B6BFFu);
+            if (is_2p) snprintf(buf, sizeof(buf), "P%d DECOY!", pid + 1);
+            else snprintf(buf, sizeof(buf), "-500 DECOY!");
+            spawn_popup(g, (int16_t)(e->x - 4), (int16_t)(e->y - 8), buf, 0xFF6B6BFFu);
         } else {
             uint32_t base_pts = (e->kind == ENT_GOLDEN) ? 2000u :
                                 (e->kind == ENT_SILVERBACK ? 1000u : 500u);
@@ -414,21 +478,21 @@ static void handle_shot(Game *g, int16_t tx, int16_t ty, int pad) {
             uint32_t pts;
             char buf[16];
 
-            g->streak++;
-            if (g->streak > g->max_streak) g->max_streak = g->streak;
-            mult = game_streak_mult(g->streak);
+            pl->streak++;
+            if (pl->streak > pl->max_streak) pl->max_streak = pl->streak;
+            mult = game_streak_mult(pl->streak);
             pts = base_pts * mult;
-            g->score += pts;
-            update_high_score(g);
+            pl->score += pts;
+            pl->hits++;
+            update_high_score(g, pid);
 
             e->state = SQ_HIT;
             e->sub_timer = (g->mode == MODE_BLITZ) ? 14 : 24;
             if (e->slot_idx < 10) g->hits_arr[e->slot_idx] = 1;
             g->round_hits++;
-            if (g->mode == MODE_BLITZ) g->blitz_hits++;
 
             push_sfx(g, (e->kind == ENT_GOLDEN) ? SFX_GOLDEN : SFX_HIT);
-            add_rumble(g, (uint8_t)(e->kind == ENT_GOLDEN ? 14 : 9));
+            add_rumble(g, pid, (uint8_t)(e->kind == ENT_GOLDEN ? 14 : 9));
 
             if (e->kind == ENT_GOLDEN) {
                 spawn_burst(g, tx, ty, 0xFFE048FFu, 0xFFFFFFFFu, 20);
@@ -438,17 +502,20 @@ static void handle_shot(Game *g, int16_t tx, int16_t ty, int pad) {
                 spawn_burst(g, tx, ty, 0x8CE062FFu, 0xFFE066FFu, 14);
             }
 
-            if (mult > 1) {
-                snprintf(buf, sizeof(buf), "+%u X%u!", (unsigned)pts, (unsigned)mult);
+            if (is_2p) {
+                if (mult > 1) snprintf(buf, sizeof(buf), "P%d +%u!", pid + 1, (unsigned)pts);
+                else snprintf(buf, sizeof(buf), "P%d +%u", pid + 1, (unsigned)pts);
             } else {
-                snprintf(buf, sizeof(buf), "+%u", (unsigned)pts);
+                if (mult > 1) snprintf(buf, sizeof(buf), "+%u X%u!", (unsigned)pts, (unsigned)mult);
+                else snprintf(buf, sizeof(buf), "+%u", (unsigned)pts);
             }
-            spawn_popup(g, (int16_t)(e->x - 6), (int16_t)(e->y - 10), buf,
-                        (e->kind == ENT_GOLDEN) ? 0xFFE048FFu : 0xFFFFFFFFu);
+            uint32_t col = is_2p ? (pid == 0 ? COL_P1_POPUP : COL_P2_POPUP)
+                                 : ((e->kind == ENT_GOLDEN) ? 0xFFE048FFu : 0xFFFFFFFFu);
+            spawn_popup(g, (int16_t)(e->x - 6), (int16_t)(e->y - 10), buf, col);
         }
     } else {
         /* Clean miss: leaf / snow puff at exact tap location! */
-        spawn_ripple(g, tx, ty, 0);
+        spawn_ripple(g, tx, ty, 0, (uint8_t)pid);
         if (g->cur_loc == LOC_TIMBERLINE || g->cur_loc == LOC_SUMMIT) {
             spawn_burst(g, tx, ty, 0xFFFFFFFFu, 0xC8ECFFFFu, 8);
         } else if (g->cur_loc == LOC_RAMONA) {
@@ -456,11 +523,11 @@ static void handle_shot(Game *g, int16_t tx, int16_t ty, int pad) {
         } else {
             spawn_burst(g, tx, ty, 0x9EDB66FFu, 0xD8A86AFFu, 7);
         }
-        g->streak = 0;
+        pl->streak = 0;
     }
 
-    if (g->ammo == 0) {
-        g->empty_flash = 70;
+    if (pl->ammo == 0) {
+        pl->empty_flash = 70;
     }
 }
 
@@ -492,24 +559,26 @@ static void spawn_snowball(Game *g) {
     }
 }
 
-static void handle_boss_shot(Game *g, int16_t tx, int16_t ty, int pad) {
+static void handle_boss_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) {
+    PlayerState *pl = &g->p[pid];
+    int is_2p = (g->num_players == 2);
     int i;
 
-    if (g->reload_timer > 0) {
+    if (pl->reload_timer > 0) {
         push_sfx(g, SFX_EMPTY);
         return;
     }
-    if (g->ammo == 0) {
-        g->empty_flash = 48;
+    if (pl->ammo == 0) {
+        pl->empty_flash = 48;
         push_sfx(g, SFX_EMPTY);
-        spawn_ripple(g, tx, ty, 0);
+        spawn_ripple(g, tx, ty, 0, (uint8_t)pid);
         return;
     }
 
-    g->ammo--;
+    pl->ammo--;
     g->muzzle_flash = 3;
     push_sfx(g, SFX_SHOT);
-    add_rumble(g, 5);
+    add_rumble(g, pid, 5);
 
     /* 1. Priority: shoot incoming snowballs out of the air! */
     for (i = 0; i < MAX_SNOWBALLS; i++) {
@@ -519,15 +588,19 @@ static void handle_boss_shot(Game *g, int16_t tx, int16_t ty, int pad) {
         int dx = tx - (int)sb->x;
         int dy = ty - (int)sb->y;
         if (dx * dx + dy * dy <= r * r) {
+            char buf[16];
             sb->active = 0;
-            g->score += 250;
-            update_high_score(g);
-            spawn_ripple(g, tx, ty, 1);
+            pl->score += 250;
+            update_high_score(g, pid);
+            spawn_ripple(g, tx, ty, 1, (uint8_t)pid);
             spawn_burst(g, (int16_t)sb->x, (int16_t)sb->y, 0xFFFFFFFFu, 0x99E8FFFFu, 14);
-            spawn_popup(g, (int16_t)(sb->x - 14), (int16_t)(sb->y - 8), "+250 BLOCK!", 0xA8F0FFFFu);
+            if (is_2p) snprintf(buf, sizeof(buf), "P%d BLOCK!", pid + 1);
+            else snprintf(buf, sizeof(buf), "+250 BLOCK!");
+            spawn_popup(g, (int16_t)(sb->x - 14), (int16_t)(sb->y - 8), buf,
+                        is_2p ? (pid == 0 ? COL_P1_POPUP : COL_P2_POPUP) : 0xA8F0FFFFu);
             push_sfx(g, SFX_SNOWBALL);
-            add_rumble(g, 7);
-            if (g->ammo == 0) g->empty_flash = 70;
+            add_rumble(g, pid, 7);
+            if (pl->ammo == 0) pl->empty_flash = 70;
             return;
         }
     }
@@ -541,24 +614,26 @@ static void handle_boss_shot(Game *g, int16_t tx, int16_t ty, int pad) {
         !(tapped_cover && b->state == BOSS_ST_DUCK)) {
 
         char buf[16];
-        g->streak++;
-        if (g->streak > g->max_streak) g->max_streak = g->streak;
-        uint8_t mult = game_streak_mult(g->streak);
+        pl->streak++;
+        if (pl->streak > pl->max_streak) pl->max_streak = pl->streak;
+        uint8_t mult = game_streak_mult(pl->streak);
         uint32_t pts = 500u * mult;
-        g->score += pts;
-        update_high_score(g);
+        pl->score += pts;
+        pl->hits++;
+        update_high_score(g, pid);
 
         if (b->hp > 0) b->hp--;
         b->flash = 10;
-        spawn_ripple(g, tx, ty, 1);
+        spawn_ripple(g, tx, ty, 1, (uint8_t)pid);
         spawn_burst(g, tx, ty, 0xFFFFFFFFu, 0xFFE066FFu, 16);
 
         if (b->hp == 0) {
             /* BOSS DEFEATED! */
             uint32_t bonus = 15000u + (uint32_t)g->player_hp * 2500u;
-            g->score += bonus;
-            update_high_score(g);
+            pl->score += bonus;
+            update_high_score(g, pid);
 
+            /* Always unlock Summit Ridge on SD save when beaten in 1P OR 2P! */
             if ((g->save.flags & SAVE_FLAG_BOSS_UNLOCKED) == 0) {
                 g->save.flags |= SAVE_FLAG_BOSS_UNLOCKED;
                 g->save_dirty = 1;
@@ -568,43 +643,49 @@ static void handle_boss_shot(Game *g, int16_t tx, int16_t ty, int pad) {
             b->state = BOSS_ST_DEFEATED;
             memset(g->snowballs, 0, sizeof(g->snowballs));
             spawn_burst(g, (int16_t)(b->x + BOSS_W / 2), (int16_t)(b->y + BOSS_H / 2), 0xFFE048FFu, 0xFFFFFFFFu, 32);
-            snprintf(buf, sizeof(buf), "+%u BOSS!", (unsigned)bonus);
-            spawn_popup(g, (int16_t)(b->x - 10), (int16_t)(b->y - 10), buf, 0xFFE048FFu);
+            if (is_2p) snprintf(buf, sizeof(buf), "P%d KO!", pid + 1);
+            else snprintf(buf, sizeof(buf), "+%u BOSS!", (unsigned)bonus);
+            spawn_popup(g, (int16_t)(b->x - 4), (int16_t)(b->y - 10), buf,
+                        is_2p ? (pid == 0 ? COL_P1_POPUP : COL_P2_POPUP) : 0xFFE048FFu);
             push_sfx(g, SFX_PERFECT);
-            add_rumble(g, 18);
+            add_rumble_all(g, 18);
             g->state = ST_BOSS_VICTORY;
-            g->state_timer = 175;
+            g->state_timer = 195;
             g->music_track = 0;
         } else {
-            if (!b->enraged && b->hp <= 5) {
+            uint8_t enrage_hp = is_2p ? 8 : 5;
+            if (!b->enraged && b->hp <= enrage_hp) {
                 b->enraged = 1;
                 push_sfx(g, SFX_BOSS_ROAR);
                 spawn_popup(g, (int16_t)(b->x - 6), (int16_t)(b->y - 12), "ENRAGED!", 0xFF6B6BFFu);
             } else {
                 push_sfx(g, SFX_BOSS_HIT);
-                if (mult > 1) snprintf(buf, sizeof(buf), "+%u X%u", (unsigned)pts, (unsigned)mult);
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d +%u", pid + 1, (unsigned)pts);
+                else if (mult > 1) snprintf(buf, sizeof(buf), "+%u X%u", (unsigned)pts, (unsigned)mult);
                 else snprintf(buf, sizeof(buf), "+%u", (unsigned)pts);
-                spawn_popup(g, (int16_t)(b->x + 2), (int16_t)(b->y - 10), buf, 0xFFFFFFFFu);
+                spawn_popup(g, (int16_t)(b->x + 2), (int16_t)(b->y - 10), buf,
+                            is_2p ? (pid == 0 ? COL_P1_POPUP : COL_P2_POPUP) : 0xFFFFFFFFu);
             }
-            add_rumble(g, 10);
+            add_rumble(g, pid, 10);
             if (b->state == BOSS_ST_ROAM) {
                 b->state = BOSS_ST_STUN;
                 b->timer = 14;
             }
         }
     } else {
-        spawn_ripple(g, tx, ty, 0);
+        spawn_ripple(g, tx, ty, 0, (uint8_t)pid);
         spawn_burst(g, tx, ty, 0xFFFFFFFFu, 0xB8E4FFFFu, 8);
-        g->streak = 0;
+        pl->streak = 0;
     }
 
-    if (g->ammo == 0) {
-        g->empty_flash = 70;
+    if (pl->ammo == 0) {
+        pl->empty_flash = 70;
     }
 }
 
 static void update_boss(Game *g) {
     Boss *b = &g->boss;
+    int is_2p = (g->num_players == 2);
     int i;
     int16_t base_y = 92;
 
@@ -652,7 +733,11 @@ static void update_boss(Game *g) {
                     b->timer = 18;
                 } else {
                     b->state = BOSS_ST_ROAM;
-                    b->throw_cd = (uint16_t)(b->enraged ? rng_range(g, 52, 82) : rng_range(g, 74, 110));
+                    if (is_2p) {
+                        b->throw_cd = (uint16_t)(b->enraged ? rng_range(g, 40, 68) : rng_range(g, 58, 90));
+                    } else {
+                        b->throw_cd = (uint16_t)(b->enraged ? rng_range(g, 52, 82) : rng_range(g, 74, 110));
+                    }
                     b->timer = (uint16_t)rng_range(g, 36, 66);
                 }
             }
@@ -693,9 +778,10 @@ static void update_boss(Game *g) {
         if (sb->z >= 1.0f) {
             sb->active = 0;
             g->hurt_flash = 22;
-            g->streak = 0;
+            g->p[0].streak = 0;
+            g->p[1].streak = 0;
             push_sfx(g, SFX_PLAYER_HURT);
-            add_rumble(g, 16);
+            add_rumble_all(g, 16);
             spawn_burst(g, (int16_t)sb->x, (int16_t)sb->y, 0xFFFFFFFFu, 0xFF6B6BFFu, 18);
             if (g->player_hp > 0) g->player_hp--;
             if (g->player_hp == 0) {
@@ -703,7 +789,7 @@ static void update_boss(Game *g) {
                 g->music_track = 0;
                 push_sfx(g, SFX_GAMEOVER);
                 g->state = ST_GAMEOVER;
-                g->state_timer = 175;
+                g->state_timer = 195;
                 g->popup_y = 126;
                 return;
             }
@@ -716,23 +802,31 @@ static void update_boss(Game *g) {
  * ============================================================================ */
 
 void game_init(Game *g, const SaveData *loaded_save) {
+    SaveData tmp;
+    int has_save = (loaded_save != NULL);
+    if (has_save) {
+        tmp = *loaded_save;
+    }
     memset(g, 0, sizeof(*g));
     g->rng = 0x5A3D91C7u;
     g->save.magic = SAVE_MAGIC;
-    if (loaded_save) {
-        if (loaded_save->magic == SAVE_MAGIC) {
-            g->save = *loaded_save;
-        } else if (loaded_save->magic == SAVE_MAGIC_V1) {
+    if (has_save) {
+        if (tmp.magic == SAVE_MAGIC) {
+            g->save = tmp;
+        } else if (tmp.magic == SAVE_MAGIC_V1) {
             g->save.magic = SAVE_MAGIC;
-            g->save.hi_1sq = loaded_save->hi_1sq;
-            g->save.hi_2sq = loaded_save->hi_2sq;
+            g->save.hi_1sq = tmp.hi_1sq;
+            g->save.hi_2sq = tmp.hi_2sq;
             g->save_dirty = 1;
         }
     }
+    g->num_players = 1;
     g->input_mode = INPUT_TOUCH;
+    g->p2_setup = P2_SETUP_GAMEPAD_WIIMOTE;
     g->cur_loc = LOC_TRILLIUM;
     g->loc_changed = 1;
-    g->ammo = MAG_SIZE;
+    g->p[0].ammo = MAG_SIZE;
+    g->p[1].ammo = MAG_SIZE;
     g->player_hp = PLAYER_MAX_HP;
     enter_title(g);
 }
@@ -862,7 +956,8 @@ static void update_entities(Game *g) {
                 if (e->x < -ENT_W - 8 || e->x > FB_W + 8) {
                     if (!is_decoy && e->slot_idx < 10) {
                         g->hits_arr[e->slot_idx] = 2;
-                        g->streak = 0;
+                        g->p[0].streak = 0;
+                        g->p[1].streak = 0;
                     }
                     e->state = SQ_GONE;
                     e->active = 0;
@@ -895,7 +990,6 @@ static void update_entities(Game *g) {
 
     if (all_sq_done) {
         if (g->mode == MODE_BLITZ) {
-            /* Instant wave turnover in 60s Blitz! */
             g->sky_warn = 0;
             spawn_wave(g);
             return;
@@ -916,93 +1010,183 @@ static void update_entities(Game *g) {
 }
 
 void game_step(Game *g, const InputFrame *in) {
-    uint8_t act_fire = 0;
-    int16_t act_x = 0, act_y = 0;
-    int act_pad = HIT_PAD_TOUCH;
-    uint8_t act_reload = 0;
-    uint8_t act_pause = 0;
+    PlayerAct act[2];
+    int i;
+    memset(act, 0, sizeof(act));
 
     g->frame++;
     if (g->muzzle_flash > 0) g->muzzle_flash--;
     if (g->hurt_flash > 0) g->hurt_flash--;
-    if (g->empty_flash > 0) g->empty_flash--;
-    if (g->touch_debounce > 0) g->touch_debounce--;
+    for (i = 0; i < 2; i++) {
+        if (g->p[i].empty_flash > 0) g->p[i].empty_flash--;
+        if (g->p[i].touch_debounce > 0) g->p[i].touch_debounce--;
+    }
     if (g->rumble_drc > 0) g->rumble_drc--;
-    if (g->rumble_wii > 0) g->rumble_wii--;
+    if (g->rumble_wii[0] > 0) g->rumble_wii[0]--;
+    if (g->rumble_wii[1] > 0) g->rumble_wii[1]--;
 
-    /* 1. Seamless Hybrid Switching: GamePad Touch <-> Wii Remote TV */
-    if (g->input_mode == INPUT_TOUCH) {
-        if (in->wii_activity) {
-            g->input_mode = INPUT_WIIMOTE;
-            g->aim_visible = in->wii_valid;
-            g->aim_x = in->wii_x;
-            g->aim_y = in->wii_y;
-            push_sfx(g, SFX_BLIP);
+    g->wii_connected[0] = in->wii[0].connected;
+    g->wii_connected[1] = in->wii[1].connected;
+
+    /* 1. Resolve Controller Mode / Routing */
+    if (g->num_players == 1) {
+        const WiimoteInput *w0 = &in->wii[0];
+        if (g->input_mode == INPUT_TOUCH) {
+            if (w0->activity) {
+                g->input_mode = INPUT_WIIMOTE;
+                g->p[0].aim_visible = w0->valid;
+                g->p[0].aim_x = w0->x;
+                g->p[0].aim_y = w0->y;
+                push_sfx(g, SFX_BLIP);
+            }
+        } else {
+            if (in->pressed) {
+                g->input_mode = INPUT_TOUCH;
+                g->p[0].touch_debounce = 8;
+                g->p[0].aim_visible = 0;
+                push_sfx(g, SFX_BLIP);
+                update_fx(g);
+                return;
+            }
+            g->p[0].aim_visible = w0->valid;
+            g->p[0].aim_x = w0->x;
+            g->p[0].aim_y = w0->y;
+        }
+        g->p[1].aim_visible = 0;
+
+        if (g->input_mode == INPUT_TOUCH) {
+            if (in->pressed && g->p[0].touch_debounce == 0) {
+                act[0].fire = 1;
+                act[0].x = in->x;
+                act[0].y = in->y;
+                act[0].pad = HIT_PAD_TOUCH;
+                g->p[0].touch_debounce = 5;
+            }
+            act[0].reload = in->reload_pressed;
+            act[0].pause = in->pause_pressed;
+        } else {
+            if (w0->fire && w0->valid) {
+                act[0].fire = 1;
+                act[0].x = w0->x;
+                act[0].y = w0->y;
+                act[0].pad = HIT_PAD_WII;
+            }
+            act[0].reload = w0->reload;
+            act[0].pause = w0->pause;
         }
     } else {
-        if (in->pressed) {
-            g->input_mode = INPUT_TOUCH;
-            g->touch_debounce = 8;
-            g->aim_visible = 0;
-            push_sfx(g, SFX_BLIP);
-            update_fx(g);
-            return;
+        /* 2-Player auto-detection: Dual Wii Remotes when both paired (unless opted into GamePad) */
+        if (in->wii[0].connected && in->wii[1].connected && !g->p2_prefer_gamepad) {
+            g->p2_setup = P2_SETUP_DUAL_WIIMOTE;
+            g->p[0].aim_visible = in->wii[0].valid;
+            g->p[0].aim_x = in->wii[0].x;
+            g->p[0].aim_y = in->wii[0].y;
+            g->p[1].aim_visible = in->wii[1].valid;
+            g->p[1].aim_x = in->wii[1].x;
+            g->p[1].aim_y = in->wii[1].y;
+
+            /* Allow switching P1 to GamePad mid-game by tapping the 2P Dashboard button */
+            int in_drc_dash = (g->state != ST_TITLE && g->state != ST_LOC_SELECT);
+            if (in_drc_dash && in->pressed && pt_in_rect(in->x, in->y, BTN_DRC_SWITCH_P1)) {
+                g->p2_prefer_gamepad = 1;
+                g->p[0].touch_debounce = 8;
+                g->p[0].aim_visible = 0;
+                push_sfx(g, SFX_BLIP);
+                update_fx(g);
+                return;
+            }
+
+            if (in->wii[0].fire && in->wii[0].valid) {
+                act[0].fire = 1; act[0].x = in->wii[0].x; act[0].y = in->wii[0].y; act[0].pad = HIT_PAD_WII;
+            }
+            act[0].reload = in->wii[0].reload;
+            act[0].pause = in->wii[0].pause;
+
+            if (in->wii[1].fire && in->wii[1].valid) {
+                act[1].fire = 1; act[1].x = in->wii[1].x; act[1].y = in->wii[1].y; act[1].pad = HIT_PAD_WII;
+            }
+            act[1].reload = in->wii[1].reload;
+            act[1].pause = in->wii[1].pause;
+        } else {
+            /* GamePad Touch (P1) + 1 Wii Remote (P2) */
+            g->p2_setup = P2_SETUP_GAMEPAD_WIIMOTE;
+            if (g->p2_prefer_gamepad && in->wii[1].connected) {
+                g->p2_wii_chan = 1;
+            } else {
+                g->p2_wii_chan = (!in->wii[0].connected && in->wii[1].connected) ? 1 : 0;
+            }
+            const WiimoteInput *w2 = &in->wii[g->p2_wii_chan];
+
+            g->p[0].aim_visible = 0;
+            g->p[1].aim_visible = w2->valid;
+            g->p[1].aim_x = w2->x;
+            g->p[1].aim_y = w2->y;
+
+            if (in->pressed && g->p[0].touch_debounce == 0) {
+                act[0].fire = 1; act[0].x = in->x; act[0].y = in->y; act[0].pad = HIT_PAD_TOUCH;
+                g->p[0].touch_debounce = 5;
+            }
+            act[0].reload = in->reload_pressed;
+            act[0].pause = in->pause_pressed;
+
+            if (w2->fire && w2->valid) {
+                act[1].fire = 1; act[1].x = w2->x; act[1].y = w2->y; act[1].pad = HIT_PAD_WII;
+            }
+            act[1].reload = w2->reload;
+            act[1].pause = w2->pause;
         }
-        g->aim_visible = in->wii_valid;
-        g->aim_x = in->wii_x;
-        g->aim_y = in->wii_y;
     }
 
-    /* 2. Map unified action inputs based on active mode */
-    if (g->input_mode == INPUT_TOUCH) {
-        if (in->pressed && g->touch_debounce == 0) {
-            act_fire = 1;
-            act_x = in->x;
-            act_y = in->y;
-            act_pad = HIT_PAD_TOUCH;
-            g->touch_debounce = 5;
-        }
-        act_reload = in->reload_pressed;
-        act_pause = in->pause_pressed;
-    } else {
-        if (in->wii_fire && in->wii_valid) {
-            act_fire = 1;
-            act_x = in->wii_x;
-            act_y = in->wii_y;
-            act_pad = HIT_PAD_WII;
-        }
-        act_reload = in->wii_reload;
-        act_pause = in->wii_pause;
+    /* Unified menu click helper (accepts P1, or P2 in 2P mode) */
+    uint8_t any_pause = (uint8_t)(act[0].pause || (g->num_players == 2 && act[1].pause));
+    uint8_t menu_fire = 0;
+    int16_t menu_x = 0, menu_y = 0;
+    uint8_t menu_owner = 0;
+    if (act[0].fire) {
+        menu_fire = 1; menu_x = act[0].x; menu_y = act[0].y; menu_owner = 0;
+    } else if (g->num_players == 2 && act[1].fire) {
+        menu_fire = 1; menu_x = act[1].x; menu_y = act[1].y; menu_owner = 1;
+    } else if (g->num_players == 2 && g->p2_setup == P2_SETUP_DUAL_WIIMOTE &&
+               (g->state == ST_TITLE || g->state == ST_LOC_SELECT) &&
+               in->pressed && g->p[0].touch_debounce == 0) {
+        menu_fire = 1; menu_x = in->x; menu_y = in->y; menu_owner = 0;
+        g->p[0].touch_debounce = 5;
     }
 
-    /* 3. Reload timer runs even during live play */
-    if (!g->paused && g->reload_timer > 0) {
-        g->reload_timer--;
-        if (g->reload_timer == 0) {
-            g->ammo = MAG_SIZE;
-            add_rumble(g, 3);
+    /* 2. Reload timers run independently for both players */
+    if (!g->paused) {
+        for (i = 0; i < 2; i++) {
+            if (g->p[i].reload_timer > 0) {
+                g->p[i].reload_timer--;
+                if (g->p[i].reload_timer == 0) {
+                    g->p[i].ammo = MAG_SIZE;
+                    add_rumble(g, i, 3);
+                }
+            }
         }
     }
 
-    /* 4. Pause overlay handling */
+    /* 3. Pause overlay handling */
     if (g->paused) {
         g->hover_btn = 0xFF;
-        if (g->input_mode == INPUT_WIIMOTE && in->wii_valid) {
-            if (pt_in_rect(in->wii_x, in->wii_y, BTN_PAUSE_RESUME)) g->hover_btn = 0;
-            else if (pt_in_rect(in->wii_x, in->wii_y, BTN_PAUSE_MUTE)) g->hover_btn = 1;
-            else if (pt_in_rect(in->wii_x, in->wii_y, BTN_PAUSE_TITLE)) g->hover_btn = 2;
+        for (int pid = 0; pid < g->num_players && g->hover_btn == 0xFF; pid++) {
+            if (g->p[pid].aim_visible) {
+                if (pt_in_rect(g->p[pid].aim_x, g->p[pid].aim_y, BTN_PAUSE_RESUME)) g->hover_btn = 0;
+                else if (pt_in_rect(g->p[pid].aim_x, g->p[pid].aim_y, BTN_PAUSE_MUTE)) g->hover_btn = 1;
+                else if (pt_in_rect(g->p[pid].aim_x, g->p[pid].aim_y, BTN_PAUSE_TITLE)) g->hover_btn = 2;
+            }
         }
-        if (act_pause) {
+        if (any_pause) {
             g->paused = 0;
             push_sfx(g, SFX_BLIP);
-        } else if (act_fire) {
-            if (pt_in_rect(act_x, act_y, BTN_PAUSE_RESUME)) {
+        } else if (menu_fire) {
+            if (pt_in_rect(menu_x, menu_y, BTN_PAUSE_RESUME)) {
                 g->paused = 0;
                 push_sfx(g, SFX_BLIP);
-            } else if (pt_in_rect(act_x, act_y, BTN_PAUSE_MUTE)) {
+            } else if (pt_in_rect(menu_x, menu_y, BTN_PAUSE_MUTE)) {
                 g->muted ^= 1;
                 push_sfx(g, SFX_BLIP);
-            } else if (pt_in_rect(act_x, act_y, BTN_PAUSE_TITLE)) {
+            } else if (pt_in_rect(menu_x, menu_y, BTN_PAUSE_TITLE)) {
                 enter_title(g);
                 push_sfx(g, SFX_BLIP);
             }
@@ -1012,7 +1196,7 @@ void game_step(Game *g, const InputFrame *in) {
 
     update_fx(g);
 
-    /* 5. Main Game State Machine */
+    /* 4. Main Game State Machine */
     switch (g->state) {
         case ST_TITLE:
             if (g->title_sq_pause > 0) {
@@ -1030,61 +1214,83 @@ void game_step(Game *g, const InputFrame *in) {
                 }
             }
 
-            g->hover_btn = 0xFF;
-            if (g->input_mode == INPUT_WIIMOTE && in->wii_valid) {
-                if (pt_in_rect(in->wii_x, in->wii_y, BTN_TITLE_1SQ)) g->hover_btn = 0;
-                else if (pt_in_rect(in->wii_x, in->wii_y, BTN_TITLE_2SQ)) g->hover_btn = 1;
-                else if (pt_in_rect(in->wii_x, in->wii_y, BTN_TITLE_BLITZ)) g->hover_btn = 2;
-                else if (pt_in_rect(in->wii_x, in->wii_y, BTN_TITLE_LOC)) g->hover_btn = 3;
-                else if (pt_in_rect(in->wii_x, in->wii_y, BTN_TITLE_MUTE)) g->hover_btn = 4;
+            /* In 2P mode on title, reflect live setup badge cleanly */
+            if (g->num_players == 2) {
+                g->p2_setup = (in->wii[0].connected && in->wii[1].connected && !g->p2_prefer_gamepad)
+                              ? P2_SETUP_DUAL_WIIMOTE : P2_SETUP_GAMEPAD_WIIMOTE;
             }
 
-            if (act_fire) {
-                spawn_ripple(g, act_x, act_y, 1);
-                if (pt_in_rect(act_x, act_y, BTN_TITLE_1SQ)) {
+            g->hover_btn = 0xFF;
+            for (int pid = 0; pid < g->num_players && g->hover_btn == 0xFF; pid++) {
+                if (g->p[pid].aim_visible) {
+                    int hx = g->p[pid].aim_x, hy = g->p[pid].aim_y;
+                    if (pt_in_rect(hx, hy, BTN_TITLE_P1)) g->hover_btn = 10;
+                    else if (pt_in_rect(hx, hy, BTN_TITLE_P2)) g->hover_btn = 11;
+                    else if (pt_in_rect(hx, hy, BTN_TITLE_1SQ)) g->hover_btn = 0;
+                    else if (pt_in_rect(hx, hy, BTN_TITLE_2SQ)) g->hover_btn = 1;
+                    else if (g->num_players == 1 && pt_in_rect(hx, hy, BTN_TITLE_BLITZ)) g->hover_btn = 2;
+                    else if (g->num_players == 1 && pt_in_rect(hx, hy, BTN_TITLE_LOC)) g->hover_btn = 3;
+                    else if (g->num_players == 2 && pt_in_rect(hx, hy, BTN_TITLE_LOC_2P)) g->hover_btn = 3;
+                    else if (pt_in_rect(hx, hy, BTN_TITLE_MUTE)) g->hover_btn = 4;
+                }
+            }
+
+            if (menu_fire) {
+                spawn_ripple(g, menu_x, menu_y, 1, menu_owner);
+                if (pt_in_rect(menu_x, menu_y, BTN_TITLE_P1)) {
+                    g->num_players = 1;
+                    g->p2_prefer_gamepad = 0;
                     push_sfx(g, SFX_BLIP);
-                    start_game(g, LOC_TRILLIUM, MODE_TOUR_1SQ);
-                } else if (pt_in_rect(act_x, act_y, BTN_TITLE_2SQ)) {
+                } else if (pt_in_rect(menu_x, menu_y, BTN_TITLE_P2)) {
+                    g->num_players = 2;
+                    g->p2_prefer_gamepad = 0;
                     push_sfx(g, SFX_BLIP);
-                    start_game(g, LOC_TRILLIUM, MODE_TOUR_2SQ);
-                } else if (pt_in_rect(act_x, act_y, BTN_TITLE_BLITZ)) {
+                } else if (pt_in_rect(menu_x, menu_y, BTN_TITLE_1SQ)) {
+                    push_sfx(g, SFX_BLIP);
+                    start_game(g, LOC_TRILLIUM, (g->num_players == 2) ? MODE_TOUR_2SQ : MODE_TOUR_1SQ);
+                } else if (pt_in_rect(menu_x, menu_y, BTN_TITLE_2SQ)) {
+                    push_sfx(g, SFX_BLIP);
+                    start_game(g, LOC_TRILLIUM, (g->num_players == 2) ? MODE_BLITZ : MODE_TOUR_2SQ);
+                } else if (g->num_players == 1 && pt_in_rect(menu_x, menu_y, BTN_TITLE_BLITZ)) {
                     push_sfx(g, SFX_BLIP);
                     start_game(g, LOC_TRILLIUM, MODE_BLITZ);
-                } else if (pt_in_rect(act_x, act_y, BTN_TITLE_LOC)) {
+                } else if ((g->num_players == 1 && pt_in_rect(menu_x, menu_y, BTN_TITLE_LOC)) ||
+                           (g->num_players == 2 && pt_in_rect(menu_x, menu_y, BTN_TITLE_LOC_2P))) {
                     push_sfx(g, SFX_BLIP);
                     memset(g->ripples, 0, sizeof(g->ripples));
                     g->state = ST_LOC_SELECT;
-                } else if (pt_in_rect(act_x, act_y, BTN_TITLE_MUTE)) {
+                } else if (pt_in_rect(menu_x, menu_y, BTN_TITLE_MUTE)) {
                     g->muted ^= 1;
                     push_sfx(g, SFX_BLIP);
                 } else {
                     push_sfx(g, SFX_SHOT);
-                    add_rumble(g, 4);
+                    add_rumble(g, menu_owner, 4);
                 }
             }
             break;
 
         case ST_LOC_SELECT:
             g->hover_btn = 0xFF;
-            if (g->input_mode == INPUT_WIIMOTE && in->wii_valid) {
-                int i;
-                for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
-                    if (pt_in_rect(in->wii_x, in->wii_y, BTN_LOC_CARD[i])) g->hover_btn = (uint8_t)i;
+            for (int pid = 0; pid < g->num_players && g->hover_btn == 0xFF; pid++) {
+                if (g->p[pid].aim_visible) {
+                    int hx = g->p[pid].aim_x, hy = g->p[pid].aim_y;
+                    for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
+                        if (pt_in_rect(hx, hy, BTN_LOC_CARD[i])) g->hover_btn = (uint8_t)i;
+                    }
+                    if (pt_in_rect(hx, hy, BTN_LOC_SUMMIT)) g->hover_btn = 4;
+                    if (pt_in_rect(hx, hy, BTN_LOC_BACK)) g->hover_btn = 5;
                 }
-                if (pt_in_rect(in->wii_x, in->wii_y, BTN_LOC_SUMMIT)) g->hover_btn = 4;
-                if (pt_in_rect(in->wii_x, in->wii_y, BTN_LOC_BACK)) g->hover_btn = 5;
             }
-            if (act_fire) {
-                int i;
-                spawn_ripple(g, act_x, act_y, 1);
+            if (menu_fire) {
+                spawn_ripple(g, menu_x, menu_y, 1, menu_owner);
                 for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
-                    if (pt_in_rect(act_x, act_y, BTN_LOC_CARD[i])) {
+                    if (pt_in_rect(menu_x, menu_y, BTN_LOC_CARD[i])) {
                         push_sfx(g, SFX_BLIP);
-                        start_game(g, (LocationId)i, g->two_squatch ? MODE_TOUR_2SQ : MODE_TOUR_1SQ);
+                        start_game(g, (LocationId)i, (g->num_players == 2 || g->two_squatch) ? MODE_TOUR_2SQ : MODE_TOUR_1SQ);
                         return;
                     }
                 }
-                if (pt_in_rect(act_x, act_y, BTN_LOC_SUMMIT)) {
+                if (pt_in_rect(menu_x, menu_y, BTN_LOC_SUMMIT)) {
                     if (g->save.flags & SAVE_FLAG_BOSS_UNLOCKED) {
                         push_sfx(g, SFX_BLIP);
                         start_game(g, LOC_SUMMIT, MODE_BOSS);
@@ -1094,7 +1300,7 @@ void game_step(Game *g, const InputFrame *in) {
                         spawn_popup(g, 130, 170, "BEAT TOUR!", 0xFFE066FFu);
                     }
                 }
-                if (pt_in_rect(act_x, act_y, BTN_LOC_BACK)) {
+                if (pt_in_rect(menu_x, menu_y, BTN_LOC_BACK)) {
                     push_sfx(g, SFX_BLIP);
                     enter_title(g);
                 }
@@ -1103,50 +1309,54 @@ void game_step(Game *g, const InputFrame *in) {
 
         case ST_ROUND_INIT:
             if (g->state_timer == 0) {
-                int i;
                 for (i = 0; i < 10; i++) g->hits_arr[i] = 0;
                 g->round_hits = 0;
                 g->wave_idx = 0;
-                g->ammo = MAG_SIZE;
-                g->reload_timer = 0;
+                g->p[0].ammo = MAG_SIZE; g->p[0].reload_timer = 0;
+                g->p[1].ammo = MAG_SIZE; g->p[1].reload_timer = 0;
                 g->round_quota = (uint8_t)(6 + ((g->round_num - 1) / 2));
                 if (g->round_quota > 9) g->round_quota = 9;
                 push_sfx(g, SFX_CLEAR);
                 g->state_timer = (g->mode == MODE_BLITZ) ? 95 : 110;
             } else {
                 g->state_timer--;
-                if (g->state_timer == 0 || act_fire || act_pause) {
+                if (g->state_timer == 0 || menu_fire || any_pause) {
                     spawn_wave(g);
                 }
             }
             break;
 
-        case ST_WAVE_PLAY:
-            if (act_pause) {
+        case ST_WAVE_PLAY: {
+            if (any_pause) {
                 g->paused = 1;
                 push_sfx(g, SFX_BLIP);
                 break;
             }
-            if (act_reload) {
-                start_reload(g);
+            int first = (int)(g->frame & 1u);
+            int p_count = g->num_players;
+            for (int step = 0; step < p_count; step++) {
+                int pid = (p_count == 2) ? (first ^ step) : 0;
+                PlayerAct *a = &act[pid];
+                if (a->reload) start_reload(g, pid);
+                if (a->fire) {
+                    if (pt_in_rect(a->x, a->y, BTN_HUD_PAUSE)) {
+                        g->paused = 1;
+                        push_sfx(g, SFX_BLIP);
+                        break;
+                    }
+                    if (pt_in_rect(a->x, a->y, BTN_HUD_MUTE)) {
+                        g->muted ^= 1;
+                        push_sfx(g, SFX_BLIP);
+                        continue;
+                    }
+                    if (pid == 0 && pt_in_rect(a->x, a->y, (p_count == 2) ? BTN_HUD_AMMO_2P : BTN_HUD_AMMO)) {
+                        start_reload(g, 0);
+                        continue;
+                    }
+                    handle_shot(g, pid, a->x, a->y, a->pad);
+                }
             }
-            if (act_fire) {
-                if (pt_in_rect(act_x, act_y, BTN_HUD_PAUSE)) {
-                    g->paused = 1;
-                    push_sfx(g, SFX_BLIP);
-                    break;
-                }
-                if (pt_in_rect(act_x, act_y, BTN_HUD_MUTE)) {
-                    g->muted ^= 1;
-                    push_sfx(g, SFX_BLIP);
-                    break;
-                }
-                if (pt_in_rect(act_x, act_y, BTN_HUD_AMMO)) {
-                    start_reload(g);
-                    break;
-                }
-                handle_shot(g, act_x, act_y, act_pad);
-            }
+            if (g->paused) break;
 
             if (g->mode == MODE_BLITZ) {
                 if (g->blitz_timer > 0) {
@@ -1155,7 +1365,6 @@ void game_step(Game *g, const InputFrame *in) {
                     if (sec != g->blitz_last_sec) {
                         g->blitz_last_sec = sec;
                         if (sec > 0 && sec <= 10) push_sfx(g, SFX_TIMER_TICK);
-                        /* Cycle through the 4 Mt. Hood locations every 15 seconds! */
                         if (sec == 45 || sec == 30 || sec == 15) {
                             g->cur_loc = (LocationId)((g->cur_loc + 1) % NUM_TOUR_LOCATIONS);
                             g->loc_changed = 1;
@@ -1163,10 +1372,11 @@ void game_step(Game *g, const InputFrame *in) {
                     }
                 }
                 if (g->blitz_timer == 0) {
-                    update_high_score(g);
-                    push_sfx(g, (g->score >= 25000u) ? SFX_PERFECT : SFX_CLEAR);
+                    update_high_score(g, 0);
+                    uint32_t top = (g->p[0].score >= g->p[1].score) ? g->p[0].score : g->p[1].score;
+                    push_sfx(g, (top >= 25000u) ? SFX_PERFECT : SFX_CLEAR);
                     g->state = ST_GAMEOVER;
-                    g->state_timer = 185;
+                    g->state_timer = 215;
                     g->popup_y = 126;
                     break;
                 }
@@ -1174,6 +1384,7 @@ void game_step(Game *g, const InputFrame *in) {
 
             update_entities(g);
             break;
+        }
 
         case ST_WAVE_END: {
             int max_waves = g->two_squatch ? 5 : 10;
@@ -1192,8 +1403,13 @@ void game_step(Game *g, const InputFrame *in) {
                     g->state_timer = 135;
                     if (g->round_hits >= g->round_quota) {
                         if (g->round_hits == 10) {
-                            g->score += 10000;
-                            update_high_score(g);
+                            if (g->num_players == 2) {
+                                g->p[0].score += 5000;
+                                g->p[1].score += 5000;
+                            } else {
+                                g->p[0].score += 10000;
+                                update_high_score(g, 0);
+                            }
                             push_sfx(g, SFX_PERFECT);
                         } else {
                             push_sfx(g, SFX_CLEAR);
@@ -1208,9 +1424,8 @@ void game_step(Game *g, const InputFrame *in) {
 
         case ST_ROUND_END:
             if (g->state_timer > 0) g->state_timer--;
-            if (g->state_timer == 0 || (g->state_timer < 95 && act_fire)) {
+            if (g->state_timer == 0 || (g->state_timer < 95 && menu_fire)) {
                 if (g->round_hits >= g->round_quota) {
-                    /* After clearing every 4th Tour round (Round 4, 9, 14...), launch Summit Ridge Boss Finale! */
                     if ((g->round_num % 5) == 4) {
                         g->round_num++;
                         if (g->round_num > 99) g->round_num = 99;
@@ -1225,7 +1440,7 @@ void game_step(Game *g, const InputFrame *in) {
                     }
                 } else {
                     g->state = ST_GAMEOVER;
-                    g->state_timer = 160;
+                    g->state_timer = 190;
                     g->popup_y = 126;
                 }
             }
@@ -1233,44 +1448,50 @@ void game_step(Game *g, const InputFrame *in) {
 
         case ST_BOSS_INTRO:
             if (g->state_timer > 0) g->state_timer--;
-            if (g->state_timer == 0 || (g->state_timer < 80 && (act_fire || act_pause))) {
+            if (g->state_timer == 0 || (g->state_timer < 80 && (menu_fire || any_pause))) {
                 g->state = ST_BOSS_PLAY;
             }
             break;
 
-        case ST_BOSS_PLAY:
-            if (act_pause) {
+        case ST_BOSS_PLAY: {
+            if (any_pause) {
                 g->paused = 1;
                 push_sfx(g, SFX_BLIP);
                 break;
             }
-            if (act_reload) {
-                start_reload(g);
+            int first = (int)(g->frame & 1u);
+            int p_count = g->num_players;
+            for (int step = 0; step < p_count; step++) {
+                int pid = (p_count == 2) ? (first ^ step) : 0;
+                PlayerAct *a = &act[pid];
+                if (a->reload) start_reload(g, pid);
+                if (a->fire) {
+                    if (pt_in_rect(a->x, a->y, BTN_HUD_PAUSE)) {
+                        g->paused = 1;
+                        push_sfx(g, SFX_BLIP);
+                        break;
+                    }
+                    if (pt_in_rect(a->x, a->y, BTN_HUD_MUTE)) {
+                        g->muted ^= 1;
+                        push_sfx(g, SFX_BLIP);
+                        continue;
+                    }
+                    if (pid == 0 && pt_in_rect(a->x, a->y, (p_count == 2) ? BTN_HUD_AMMO_2P : BTN_HUD_AMMO)) {
+                        start_reload(g, 0);
+                        continue;
+                    }
+                    handle_boss_shot(g, pid, a->x, a->y, a->pad);
+                    if (g->state != ST_BOSS_PLAY) break;
+                }
             }
-            if (act_fire) {
-                if (pt_in_rect(act_x, act_y, BTN_HUD_PAUSE)) {
-                    g->paused = 1;
-                    push_sfx(g, SFX_BLIP);
-                    break;
-                }
-                if (pt_in_rect(act_x, act_y, BTN_HUD_MUTE)) {
-                    g->muted ^= 1;
-                    push_sfx(g, SFX_BLIP);
-                    break;
-                }
-                if (pt_in_rect(act_x, act_y, BTN_HUD_AMMO)) {
-                    start_reload(g);
-                    break;
-                }
-                handle_boss_shot(g, act_x, act_y, act_pad);
-                if (g->state != ST_BOSS_PLAY) break;
-            }
+            if (g->paused || g->state != ST_BOSS_PLAY) break;
             update_boss(g);
             break;
+        }
 
         case ST_BOSS_VICTORY:
             if (g->state_timer > 0) g->state_timer--;
-            if (g->state_timer == 0 || (g->state_timer < 115 && (act_fire || act_pause))) {
+            if (g->state_timer == 0 || (g->state_timer < 115 && (menu_fire || any_pause))) {
                 if (g->mode == MODE_BOSS) {
                     enter_title(g);
                 } else {
@@ -1286,7 +1507,7 @@ void game_step(Game *g, const InputFrame *in) {
 
         case ST_GAMEOVER:
             if (g->state_timer > 0) g->state_timer--;
-            if (g->state_timer == 0 || (g->state_timer < 110 && (act_fire || act_pause))) {
+            if (g->state_timer == 0 || (g->state_timer < 110 && (menu_fire || any_pause))) {
                 enter_title(g);
             }
             break;

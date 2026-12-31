@@ -1067,10 +1067,10 @@ static void draw_ranger_popup(uint32_t *fb, int x, int y) {
     draw_grid_sprite(fb, x, y, RANGER, 16, 14, 2, 0, pal);
 }
 
-static void draw_crosshair(uint32_t *fb, int cx, int cy) {
+static void draw_crosshair(uint32_t *fb, int cx, int cy, int player_idx) {
     uint32_t out = pack_rgba(18, 18, 22, 255);
     uint32_t hi  = pack_rgba(255, 255, 255, 255);
-    uint32_t acc = pack_rgba(255, 84, 54, 255);
+    uint32_t acc = (player_idx == 1) ? pack_rgba(56, 212, 255, 255) : pack_rgba(255, 84, 54, 255);
     draw_circle_outline(fb, cx, cy, 8, out);
     draw_circle_outline(fb, cx, cy, 7, hi);
     fill_rect(fb, cx - 12, cy - 1, 7, 3, out);
@@ -1098,6 +1098,22 @@ static void draw_shell_icon(uint32_t *fb, int x, int y, int full, int scale) {
     fill_rect(fb, x, y + 7 * scale, w, 2 * scale, pack_rgba(232, 184, 62, 255));
     fill_rect(fb, x, y + 2 * scale, scale, 5 * scale, pack_rgba(255, 134, 114, 255));
     draw_rect_outline(fb, x, y, w, h, pack_rgba(24, 18, 18, 255));
+}
+
+static void draw_shell_compact(uint32_t *fb, int x, int y, int full, int player_idx) {
+    int w = 10, h = 12;
+    if (!full) {
+        fill_rect(fb, x, y, w, h, pack_rgba(30, 36, 48, 255));
+        draw_rect_outline(fb, x, y, w, h, pack_rgba(70, 80, 96, 255));
+        return;
+    }
+    uint32_t body = (player_idx == 1) ? pack_rgba(44, 164, 218, 255) : pack_rgba(218, 62, 48, 255);
+    uint32_t hi   = (player_idx == 1) ? pack_rgba(128, 226, 255, 255) : pack_rgba(255, 134, 114, 255);
+    fill_rect(fb, x + 1, y, w - 2, 3, pack_rgba(252, 224, 128, 255));
+    fill_rect(fb, x, y + 3, w, 6, body);
+    fill_rect(fb, x + 1, y + 3, 2, 6, hi);
+    fill_rect(fb, x, y + 9, w, 3, pack_rgba(232, 184, 62, 255));
+    draw_rect_outline(fb, x, y, w, h, pack_rgba(20, 16, 18, 255));
 }
 
 static void draw_button(uint32_t *fb, Rect r, const char *label, int hover, uint32_t fill, uint32_t border) {
@@ -1234,14 +1250,19 @@ static void draw_snowball(uint32_t *fb, const Snowball *sb) {
 
 static void draw_boss_hp_bar(const Game *g, uint32_t *fb) {
     int i;
-    int bar_x = 118, bar_y = 14, seg_w = 11, seg_h = 8;
+    int max_hp = g->boss.max_hp > 0 ? g->boss.max_hp : BOSS_MAX_HP;
+    int seg_w = (max_hp > 15) ? 6 : 11;
+    int gap = 2;
+    int total_w = max_hp * (seg_w + gap) - gap;
+    int bar_x = 110 + (207 - total_w) / 2;
+    int bar_y = 14, seg_h = 8;
     fill_rect(fb, 110, 4, 207, 24, pack_rgba(16, 22, 34, 255));
     draw_rect_outline(fb, 110, 4, 207, 24, g->boss.enraged ? pack_rgba(255, 92, 76, 255) : pack_rgba(238, 192, 86, 255));
     draw_text_center(fb, FB_W / 2, 6,
                      g->boss.enraged ? "ALPHA 'SQUATCH (ENRAGED!)" : "ALPHA 'SQUATCH",
                      g->boss.enraged ? pack_rgba(255, 116, 98, 255) : pack_rgba(255, 228, 128, 255), 1, 0);
-    for (i = 0; i < BOSS_MAX_HP; i++) {
-        int sx = bar_x + i * (seg_w + 2);
+    for (i = 0; i < max_hp; i++) {
+        int sx = bar_x + i * (seg_w + gap);
         uint32_t col = (i < g->boss.hp)
             ? (g->boss.enraged ? pack_rgba(255, 76, 62, 255) : pack_rgba(236, 178, 56, 255))
             : pack_rgba(38, 44, 58, 255);
@@ -1326,6 +1347,48 @@ static const char *const LOC_SUB[NUM_LOCATIONS] = {
     "BLIZZARD BOSS",
 };
 
+static void draw_player_hud_box_2p(const Game *g, uint32_t *fb, int pid, int bx, int by) {
+    const PlayerState *pl = &g->p[pid];
+    int bw = 128, bh = 42;
+    int i;
+    char buf[24];
+    uint32_t border = (pid == 1) ? pack_rgba(72, 212, 255, 255) : pack_rgba(238, 192, 86, 255);
+    uint32_t label_col = (pid == 1) ? pack_rgba(128, 232, 255, 255) : pack_rgba(255, 232, 136, 255);
+    uint8_t is_gamepad = (pid == 0 && g->p2_setup == P2_SETUP_GAMEPAD_WIIMOTE);
+
+    fill_rect(fb, bx, by, bw, bh, pack_rgba(18, 24, 34, 255));
+    draw_rect_outline(fb, bx, by, bw, bh, border);
+
+    snprintf(buf, sizeof(buf), "P%d:%06u", pid + 1, (unsigned)pl->score);
+    draw_text(fb, bx + 5, by + 3, buf, label_col, 1, 0);
+    if (pl->streak >= 3) {
+        snprintf(buf, sizeof(buf), "X%u!", (unsigned)game_streak_mult(pl->streak));
+        draw_text(fb, bx + bw - 22, by + 3, buf, pack_rgba(255, 224, 76, 255), 1, 0);
+    } else {
+        snprintf(buf, sizeof(buf), "H:%u", (unsigned)pl->hits);
+        draw_text(fb, bx + bw - 29, by + 3, buf, pack_rgba(186, 200, 220, 255), 1, 0);
+    }
+
+    if (pl->reload_timer > 0) {
+        int pct = ((RELOAD_FRAMES - pl->reload_timer) * 112) / RELOAD_FRAMES;
+        fill_rect(fb, bx + 8, by + 15, 112, 10, pack_rgba(38, 44, 56, 255));
+        fill_rect(fb, bx + 8, by + 15, pct, 10, pack_rgba(104, 224, 112, 255));
+        draw_rect_outline(fb, bx + 8, by + 15, 112, 10, pack_rgba(220, 232, 240, 255));
+        draw_text_center(fb, bx + bw / 2, by + 30, "RELOADING...", pack_rgba(255, 224, 92, 255), 1, 0);
+    } else {
+        for (i = 0; i < MAG_SIZE; i++) {
+            draw_shell_compact(fb, bx + 14 + i * 18, by + 14, (i < pl->ammo), pid);
+        }
+        if (pl->ammo == 0 || pl->empty_flash > 0) {
+            uint32_t col = ((g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 224, 92, 255);
+            draw_text_center(fb, bx + bw / 2, by + 30, is_gamepad ? "ZL/ZR RLD!" : "A: RELOAD!", col, 1, 0);
+        } else {
+            draw_text_center(fb, bx + bw / 2, by + 30, is_gamepad ? "P1:GAMEPAD" : (pid == 0 ? "P1:WIIMOTE" : "P2:WIIMOTE"),
+                             pack_rgba(164, 180, 204, 255), 1, 0);
+        }
+    }
+}
+
 static void draw_hud(const Game *g, uint32_t *fb) {
     int i;
     char buf[36];
@@ -1336,20 +1399,70 @@ static void draw_hud(const Game *g, uint32_t *fb) {
     fill_rect(fb, 0, HUD_Y, FB_W, FB_H - HUD_Y, hud_bg);
     fill_rect(fb, 0, HUD_Y, FB_W, 2, pack_rgba(46, 56, 70, 255));
 
+    if (g->num_players == 2) {
+        draw_player_hud_box_2p(g, fb, 0, 4, 195);
+
+        /* Shared Center Status Box */
+        fill_rect(fb, 136, 195, 155, 42, pack_rgba(20, 26, 36, 255));
+        draw_rect_outline(fb, 136, 195, 155, 42, gold);
+        if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY || g->state == ST_BOSS_VICTORY || g->cur_loc == LOC_SUMMIT) {
+            draw_text_center(fb, 213, 199, "BOSS FINALE", pack_rgba(164, 218, 255, 255), 1, 0);
+            for (i = 0; i < PLAYER_MAX_HP; i++) {
+                draw_heart_icon(fb, 184 + i * 22, 210, i < g->player_hp);
+            }
+            draw_text_center(fb, 213, 227, "SHOOT ICE!", pack_rgba(180, 228, 255, 255), 1, 0);
+        } else if (g->mode == MODE_BLITZ) {
+            uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
+            uint32_t tcol = (sec <= 10 && (g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 232, 112, 255);
+            draw_text_center(fb, 213, 198, LOC_NAME[g->cur_loc], pack_rgba(176, 214, 244, 255), 1, 0);
+            snprintf(buf, sizeof(buf), "%02uS", (unsigned)sec);
+            draw_text_center(fb, 213, 209, buf, tcol, 2, pack_rgba(0, 0, 0, 255));
+            draw_text_center(fb, 213, 227, "BLITZ VERSUS", pack_rgba(255, 186, 112, 255), 1, 0);
+        } else {
+            snprintf(buf, sizeof(buf), "R=%02u %s", (unsigned)g->round_num, LOC_NAME[g->cur_loc]);
+            draw_text_center(fb, 213, 199, buf, pack_rgba(255, 238, 190, 255), 1, 0);
+            for (i = 0; i < 10; i++) {
+                int ix = 149 + i * 13;
+                uint32_t c;
+                if (g->hits_arr[i] == 1) c = pack_rgba(248, 168, 52, 255);
+                else if (g->hits_arr[i] == 2) c = pack_rgba(182, 54, 54, 255);
+                else c = pack_rgba(232, 236, 244, 255);
+                fill_rect(fb, ix + 1, 212, 8, 5, c);
+                fill_rect(fb, ix, 217, 10, 4, c);
+                put_px(fb, ix + 3, 214, hud_bg);
+                put_px(fb, ix + 6, 214, hud_bg);
+                if (i < g->round_quota) {
+                    fill_rect(fb, ix, 223, 10, 2, pack_rgba(236, 184, 72, 255));
+                }
+            }
+            snprintf(buf, sizeof(buf), "HIT %u/%u TO CLEAR", (unsigned)g->round_hits, (unsigned)g->round_quota);
+            draw_text_center(fb, 213, 228, buf, pack_rgba(190, 206, 226, 255), 1, 0);
+        }
+
+        draw_player_hud_box_2p(g, fb, 1, 295, 195);
+
+        draw_button(fb, BTN_HUD_PAUSE, "II", 0, pack_rgba(32, 42, 54, 255), gold);
+        draw_button(fb, BTN_HUD_MUTE, g->muted ? "OFF" : "SFX", 0, pack_rgba(32, 42, 54, 255), gold);
+        return;
+    }
+
+    /* 1-Player HUD */
+    const PlayerState *p1 = &g->p[0];
+
     /* Box 1: 6-Shell Magazine (tappable to reload!) */
     fill_rect(fb, 6, 196, 92, 40, pack_rgba(20, 26, 36, 255));
     draw_rect_outline(fb, 6, 196, 92, 40, gold);
-    if (g->reload_timer > 0) {
-        int pct = ((RELOAD_FRAMES - g->reload_timer) * 80) / RELOAD_FRAMES;
+    if (p1->reload_timer > 0) {
+        int pct = ((RELOAD_FRAMES - p1->reload_timer) * 80) / RELOAD_FRAMES;
         draw_text_center(fb, 52, 202, "RELOAD...", pack_rgba(255, 224, 92, 255), 1, 0);
         fill_rect(fb, 12, 214, 80, 10, pack_rgba(38, 44, 56, 255));
         fill_rect(fb, 12, 214, pct, 10, pack_rgba(104, 224, 112, 255));
         draw_rect_outline(fb, 12, 214, 80, 10, pack_rgba(220, 232, 240, 255));
     } else {
         for (i = 0; i < MAG_SIZE; i++) {
-            draw_shell_icon(fb, 13 + i * 13, 200, (i < g->ammo), 2);
+            draw_shell_icon(fb, 13 + i * 13, 200, (i < p1->ammo), 2);
         }
-        if (g->ammo == 0 || g->empty_flash > 0) {
+        if (p1->ammo == 0 || p1->empty_flash > 0) {
             uint32_t col = ((g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 224, 92, 255);
             draw_text_center(fb, 52, 223, (g->input_mode == INPUT_WIIMOTE) ? "A: RELOAD!" : "ZL/ZR RLD!", col, 1, 0);
         } else {
@@ -1375,7 +1488,7 @@ static void draw_hud(const Game *g, uint32_t *fb) {
         draw_text_center(fb, 202, 200, buf, pack_rgba(176, 214, 244, 255), 1, 0);
         snprintf(buf, sizeof(buf), "TIME %02uS", (unsigned)sec);
         draw_text(fb, 114, 214, buf, tcol, 2, pack_rgba(0, 0, 0, 255));
-        snprintf(buf, sizeof(buf), "HITS:%u", (unsigned)g->blitz_hits);
+        snprintf(buf, sizeof(buf), "HITS:%u", (unsigned)p1->hits);
         draw_text(fb, 232, 218, buf, pack_rgba(232, 240, 252, 255), 1, 0);
     } else {
         snprintf(buf, sizeof(buf), "R=%02u  %s", (unsigned)g->round_num, LOC_NAME[g->cur_loc]);
@@ -1400,10 +1513,10 @@ static void draw_hud(const Game *g, uint32_t *fb) {
     /* Box 3: Score + Streak multiplier */
     fill_rect(fb, 306, 196, 115, 40, pack_rgba(20, 26, 36, 255));
     draw_rect_outline(fb, 306, 196, 115, 40, gold);
-    snprintf(buf, sizeof(buf), "%07u", (unsigned)g->score);
+    snprintf(buf, sizeof(buf), "%07u", (unsigned)p1->score);
     draw_text_center(fb, 363, 204, buf, pack_rgba(255, 255, 255, 255), 1, 0);
-    if (g->streak >= 3) {
-        snprintf(buf, sizeof(buf), "STREAK X%u!", (unsigned)game_streak_mult(g->streak));
+    if (p1->streak >= 3) {
+        snprintf(buf, sizeof(buf), "STREAK X%u!", (unsigned)game_streak_mult(p1->streak));
         draw_text_center(fb, 363, 219, buf, pack_rgba(255, 224, 76, 255), 1, 0);
     } else {
         draw_text_center(fb, 363, 219, "SCORE", pack_rgba(176, 190, 210, 255), 1, 0);
@@ -1426,7 +1539,7 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
 
     if (g->state == ST_TITLE || g->state == ST_LOC_SELECT) {
         memcpy(fb, title_bg, sizeof(title_bg));
-        draw_squatch_sprite(fb, g->title_sq_x, 116, ENT_BROWN,
+        draw_squatch_sprite(fb, g->title_sq_x, 102, ENT_BROWN,
                             (g->title_sq_pause > 0) ? SQ_LOOK : SQ_ROAM,
                             (uint8_t)g->frame, g->title_sq_dir, 0);
 
@@ -1435,22 +1548,52 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         draw_rect_outline(fb, 42, 8, 343, 36, pack_rgba(238, 192, 86, 255));
         draw_rect_outline(fb, 44, 10, 339, 32, pack_rgba(92, 68, 32, 255));
         draw_text_center(fb, FB_W / 2, 14, "MT. HOOD 'SQUATCH HUNTER", pack_rgba(255, 228, 128, 255), 2, pack_rgba(0, 0, 0, 255));
-        draw_text_center(fb, FB_W / 2, 33, "WII U EDITION V2 - GAMEPAD + WII REMOTE", pack_rgba(226, 232, 244, 255), 1, 0);
+        draw_text_center(fb, FB_W / 2, 33, "WII U V3 - 1P & 2P COUCH EDITION", pack_rgba(226, 232, 244, 255), 1, 0);
 
         if (g->state == ST_TITLE) {
-            uint32_t wood  = pack_rgba(116, 68, 38, 255);
-            uint32_t blitz = pack_rgba(138, 48, 38, 255);
-            uint32_t pine  = pack_rgba(32, 84, 52, 255);
-            uint32_t trim  = pack_rgba(238, 192, 86, 255);
-            draw_button(fb, BTN_TITLE_1SQ,   "1 'SQUATCH TOUR", g->hover_btn == 0, wood, trim);
-            draw_button(fb, BTN_TITLE_2SQ,   "2 'SQUATCH TOUR", g->hover_btn == 1, wood, trim);
-            draw_button(fb, BTN_TITLE_BLITZ, "60S BLITZ",       g->hover_btn == 2, blitz, trim);
-            draw_button(fb, BTN_TITLE_LOC,   "LOCATIONS",       g->hover_btn == 3, pine, trim);
-            draw_button(fb, BTN_TITLE_MUTE,  g->muted ? "SFX: OFF" : "SFX: ON", g->hover_btn == 4,
-                        pack_rgba(38, 46, 58, 255), trim);
-            snprintf(buf, sizeof(buf), "1SQ:%06u  2SQ:%06u  BLITZ:%06u",
-                     (unsigned)g->save.hi_1sq, (unsigned)g->save.hi_2sq, (unsigned)g->save.hi_blitz);
-            draw_text_center(fb, FB_W / 2, 222, buf, pack_rgba(236, 220, 176, 255), 1, pack_rgba(0, 0, 0, 255));
+            uint32_t wood   = pack_rgba(116, 68, 38, 255);
+            uint32_t blitz  = pack_rgba(138, 48, 38, 255);
+            uint32_t pine   = pack_rgba(32, 84, 52, 255);
+            uint32_t active = pack_rgba(40, 124, 72, 255);
+            uint32_t dim    = pack_rgba(36, 44, 58, 255);
+            uint32_t trim   = pack_rgba(238, 192, 86, 255);
+            uint32_t cyan   = pack_rgba(72, 212, 255, 255);
+
+            /* Row 1: 1 PLAYER / 2 PLAYERS selector */
+            draw_button(fb, BTN_TITLE_P1, "1 PLAYER",
+                        g->hover_btn == 10,
+                        g->num_players == 1 ? active : dim,
+                        g->num_players == 1 ? pack_rgba(255, 236, 128, 255) : pack_rgba(104, 118, 140, 255));
+            draw_button(fb, BTN_TITLE_P2, "2 PLAYERS",
+                        g->hover_btn == 11,
+                        g->num_players == 2 ? pack_rgba(34, 96, 134, 255) : dim,
+                        g->num_players == 2 ? cyan : pack_rgba(104, 118, 140, 255));
+
+            if (g->num_players == 1) {
+                draw_button(fb, BTN_TITLE_1SQ,   "1 'SQUATCH TOUR", g->hover_btn == 0, wood, trim);
+                draw_button(fb, BTN_TITLE_2SQ,   "2 'SQUATCH TOUR", g->hover_btn == 1, wood, trim);
+                draw_button(fb, BTN_TITLE_BLITZ, "60S BLITZ",       g->hover_btn == 2, blitz, trim);
+                draw_button(fb, BTN_TITLE_LOC,   "LOCATIONS",       g->hover_btn == 3, pine, trim);
+                draw_button(fb, BTN_TITLE_MUTE,  g->muted ? "SFX: OFF" : "SFX: ON", g->hover_btn == 4, dim, trim);
+                snprintf(buf, sizeof(buf), "1SQ:%06u  2SQ:%06u  BLITZ:%06u",
+                         (unsigned)g->save.hi_1sq, (unsigned)g->save.hi_2sq, (unsigned)g->save.hi_blitz);
+                draw_text_center(fb, FB_W / 2, 223, buf, pack_rgba(236, 220, 176, 255), 1, pack_rgba(0, 0, 0, 255));
+            } else {
+                draw_button(fb, BTN_TITLE_1SQ,    "2P TOUR CO-OP",      g->hover_btn == 0, wood, trim);
+                draw_button(fb, BTN_TITLE_2SQ,    "2P 60S BLITZ VS",    g->hover_btn == 1, blitz, cyan);
+                draw_button(fb, BTN_TITLE_LOC_2P, "2P LOCATIONS / BOSS", g->hover_btn == 3, pine, trim);
+                draw_button(fb, BTN_TITLE_MUTE,   g->muted ? "SFX: OFF" : "SFX: ON", g->hover_btn == 4, dim, trim);
+                if (g->p2_setup == P2_SETUP_DUAL_WIIMOTE) {
+                    draw_text_center(fb, FB_W / 2, 223, "2 WIIMOTES READY (TV + DASHBOARD)",
+                                     pack_rgba(128, 232, 255, 255), 1, pack_rgba(0, 0, 0, 255));
+                } else if (g->wii_connected[0] || g->wii_connected[1]) {
+                    draw_text_center(fb, FB_W / 2, 223, "GAMEPAD (P1) + WIIMOTE (P2) READY",
+                                     pack_rgba(255, 228, 136, 255), 1, pack_rgba(0, 0, 0, 255));
+                } else {
+                    draw_text_center(fb, FB_W / 2, 223, "PAIR 1 OR 2 WII REMOTES FOR P2",
+                                     pack_rgba(255, 168, 92, 255), 1, pack_rgba(0, 0, 0, 255));
+                }
+            }
         } else {
             /* Location Select: 4 Tour postcard tiles + 5th Summit Ridge Boss unlock card */
             for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
@@ -1488,7 +1631,8 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                         }
                     }
                     fill_rect(fb, r.x + 76, r.y, r.w - 76, r.h, pack_rgba(20, 32, 52, 255));
-                    draw_text_center(fb, r.x + 173, r.y + 6,  "SUMMIT RIDGE - ALPHA BOSS", pack_rgba(164, 228, 255, 255), 1, 0);
+                    draw_text_center(fb, r.x + 173, r.y + 6,  g->num_players == 2 ? "2P SUMMIT RIDGE BOSS (24 HP)" : "SUMMIT RIDGE - ALPHA BOSS",
+                                     pack_rgba(164, 228, 255, 255), 1, 0);
                     draw_text_center(fb, r.x + 173, r.y + 18, "UNLOCKED! TAP TO CHALLENGE", pack_rgba(255, 228, 128, 255), 1, 0);
                 } else {
                     fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(24, 28, 38, 255));
@@ -1565,22 +1709,39 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
             g->state == ST_BOSS_INTRO || g->state == ST_BOSS_VICTORY || g->state == ST_GAMEOVER) {
             fill_rect(fb, 94, 42, 239, 68, pack_rgba(16, 20, 30, 255));
             draw_rect_outline(fb, 94, 42, 239, 68, pack_rgba(238, 192, 86, 255));
+            const char *pair_line = (g->p2_setup == P2_SETUP_DUAL_WIIMOTE)
+                                    ? "P1:WIIMOTE1  P2:WIIMOTE2"
+                                    : "P1:GAMEPAD   P2:WIIMOTE";
+
             if (g->state == ST_ROUND_INIT) {
                 if (g->mode == MODE_BLITZ) {
-                    draw_text_center(fb, FB_W / 2, 50, "60-SEC BLITZ!", pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
-                    draw_text_center(fb, FB_W / 2, 72, "NONSTOP HIGH-SCORE RUSH!", pack_rgba(255, 255, 255, 255), 1, 0);
-                    draw_text_center(fb, FB_W / 2, 88, "CHAIN STREAKS - DODGE DECOYS", pack_rgba(176, 204, 232, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 50,
+                                     g->num_players == 2 ? "2P BLITZ VS!" : "60-SEC BLITZ!",
+                                     pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+                    draw_text_center(fb, FB_W / 2, 72,
+                                     g->num_players == 2 ? "HIGHEST SCORE WINS!" : "NONSTOP HIGH-SCORE RUSH!",
+                                     pack_rgba(255, 255, 255, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 88,
+                                     g->num_players == 2 ? pair_line : "CHAIN STREAKS - DODGE DECOYS",
+                                     pack_rgba(176, 204, 232, 255), 1, 0);
                 } else {
-                    snprintf(buf, sizeof(buf), "ROUND %02u", (unsigned)g->round_num);
+                    snprintf(buf, sizeof(buf), "ROUND %02u%s", (unsigned)g->round_num,
+                             g->num_players == 2 ? " (2P CO-OP)" : "");
                     draw_text_center(fb, FB_W / 2, 50, buf, pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
                     draw_text_center(fb, FB_W / 2, 72, LOC_NAME[g->cur_loc], pack_rgba(255, 255, 255, 255), 1, 0);
-                    snprintf(buf, sizeof(buf), "%s  -  HIT %u OF 10", LOC_SUB[g->cur_loc], (unsigned)g->round_quota);
-                    draw_text_center(fb, FB_W / 2, 88, buf, pack_rgba(176, 204, 232, 255), 1, 0);
+                    if (g->num_players == 2) {
+                        draw_text_center(fb, FB_W / 2, 88, pair_line, pack_rgba(128, 232, 255, 255), 1, 0);
+                    } else {
+                        snprintf(buf, sizeof(buf), "%s  -  HIT %u OF 10", LOC_SUB[g->cur_loc], (unsigned)g->round_quota);
+                        draw_text_center(fb, FB_W / 2, 88, buf, pack_rgba(176, 204, 232, 255), 1, 0);
+                    }
                 }
             } else if (g->state == ST_BOSS_INTRO) {
-                draw_text_center(fb, FB_W / 2, 50, "BOSS FINALE!", pack_rgba(255, 118, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+                draw_text_center(fb, FB_W / 2, 50, g->num_players == 2 ? "2P BOSS!" : "BOSS FINALE!",
+                                 pack_rgba(255, 118, 96, 255), 2, pack_rgba(0, 0, 0, 255));
                 draw_text_center(fb, FB_W / 2, 72, "SUMMIT RIDGE ALPHA 'SQUATCH", pack_rgba(255, 255, 255, 255), 1, 0);
-                draw_text_center(fb, FB_W / 2, 88, "15 HITS - SHOOT SNOWBALLS!", pack_rgba(164, 224, 255, 255), 1, 0);
+                snprintf(buf, sizeof(buf), "%u HITS - SHOOT SNOWBALLS!", (unsigned)g->boss.max_hp);
+                draw_text_center(fb, FB_W / 2, 88, buf, pack_rgba(164, 224, 255, 255), 1, 0);
             } else if (g->state == ST_BOSS_VICTORY) {
                 draw_text_center(fb, FB_W / 2, 50, "BOSS DEFEATED!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
                 if (g->boss_just_unlocked) {
@@ -1588,12 +1749,21 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                 } else {
                     draw_text_center(fb, FB_W / 2, 74, "MT. HOOD SUMMIT CONQUERED!", pack_rgba(164, 224, 255, 255), 1, 0);
                 }
-                snprintf(buf, sizeof(buf), "SCORE: %u", (unsigned)g->score);
+                if (g->num_players == 2) {
+                    const char *mvp = (g->p[0].score > g->p[1].score) ? "P1"
+                                    : (g->p[1].score > g->p[0].score ? "P2" : "TIE");
+                    snprintf(buf, sizeof(buf), "P1:%u P2:%u MVP:%s",
+                             (unsigned)g->p[0].score, (unsigned)g->p[1].score, mvp);
+                } else {
+                    snprintf(buf, sizeof(buf), "SCORE: %u", (unsigned)g->p[0].score);
+                }
                 draw_text_center(fb, FB_W / 2, 90, buf, pack_rgba(255, 255, 255, 255), 1, 0);
             } else if (g->state == ST_ROUND_END) {
                 if (g->round_hits == 10) {
                     draw_text_center(fb, FB_W / 2, 52, "PERFECT HUNT!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
-                    draw_text_center(fb, FB_W / 2, 78, "BONUS +10000 PTS!", pack_rgba(255, 255, 255, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 78,
+                                     g->num_players == 2 ? "BONUS +5000 EACH!" : "BONUS +10000 PTS!",
+                                     pack_rgba(255, 255, 255, 255), 1, 0);
                 } else if (g->round_hits >= g->round_quota) {
                     draw_text_center(fb, FB_W / 2, 52, "ROUND CLEAR!", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
                     draw_text_center(fb, FB_W / 2, 78,
@@ -1604,14 +1774,37 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                     draw_text_center(fb, FB_W / 2, 78, "'SQUATCH ESCAPED!", pack_rgba(255, 232, 224, 255), 1, 0);
                 }
             } else {
-                if (g->mode == MODE_BLITZ) {
+                if (g->num_players == 2) {
+                    const char *hdr = (g->p[0].score > g->p[1].score) ? "P1 WINS!"
+                                    : (g->p[1].score > g->p[0].score ? "P2 WINS!" : "TIE GAME!");
+                    uint32_t hcol = (g->p[0].score > g->p[1].score) ? pack_rgba(255, 228, 86, 255)
+                                  : (g->p[1].score > g->p[0].score ? pack_rgba(88, 224, 255, 255)
+                                                                   : pack_rgba(255, 255, 255, 255));
+                    if (g->mode == MODE_BLITZ) {
+                        draw_text_center(fb, FB_W / 2, 50, hdr, hcol, 2, pack_rgba(0, 0, 0, 255));
+                        snprintf(buf, sizeof(buf), "P1:%u(%u)  P2:%u(%u)",
+                                 (unsigned)g->p[0].score, (unsigned)g->p[0].hits,
+                                 (unsigned)g->p[1].score, (unsigned)g->p[1].hits);
+                        draw_text_center(fb, FB_W / 2, 74, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+                    } else {
+                        draw_text_center(fb, FB_W / 2, 50, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+                        snprintf(buf, sizeof(buf), "P1:%u  P2:%u", (unsigned)g->p[0].score, (unsigned)g->p[1].score);
+                        draw_text_center(fb, FB_W / 2, 74, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+                        snprintf(buf, sizeof(buf), "TOP HUNTER: %s",
+                                 g->p[0].score > g->p[1].score ? "P1" : (g->p[1].score > g->p[0].score ? "P2" : "TIE"));
+                        draw_text_center(fb, FB_W / 2, 90, buf, hcol, 1, 0);
+                        draw_hud(g, fb);
+                        goto after_hud;
+                    }
+                    draw_text_center(fb, FB_W / 2, 90, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
+                } else if (g->mode == MODE_BLITZ) {
                     draw_text_center(fb, FB_W / 2, 50, "TIME'S UP!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
-                    snprintf(buf, sizeof(buf), "BLITZ SCORE: %u  (%u HITS)", (unsigned)g->score, (unsigned)g->blitz_hits);
+                    snprintf(buf, sizeof(buf), "BLITZ SCORE: %u  (%u HITS)", (unsigned)g->p[0].score, (unsigned)g->p[0].hits);
                     draw_text_center(fb, FB_W / 2, 74, buf, pack_rgba(255, 255, 255, 255), 1, 0);
                     draw_text_center(fb, FB_W / 2, 90, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
                 } else {
                     draw_text_center(fb, FB_W / 2, 52, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
-                    snprintf(buf, sizeof(buf), "FINAL SCORE: %u", (unsigned)g->score);
+                    snprintf(buf, sizeof(buf), "FINAL SCORE: %u", (unsigned)g->p[0].score);
                     draw_text_center(fb, FB_W / 2, 76, buf, pack_rgba(255, 255, 255, 255), 1, 0);
                     draw_text_center(fb, FB_W / 2, 92, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
                 }
@@ -1620,6 +1813,7 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
 
         draw_hud(g, fb);
 
+after_hud:
         /* Subtle brief shot flash */
         if (g->muzzle_flash > 0) {
             fill_rect_blend(fb, 0, 0, FB_W, HUD_Y, 255, 248, 224, (uint8_t)(g->muzzle_flash * 26));
@@ -1654,8 +1848,9 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
     for (i = 0; i < MAX_RIPPLES; i++) {
         const TapRipple *r = &g->ripples[i];
         if (!r->active) continue;
-        draw_circle_outline(fb, r->x, r->y, 3 + r->age,
-                            r->hit ? pack_rgba(255, 232, 92, 255) : pack_rgba(232, 240, 255, 255));
+        uint32_t rc = (r->owner == 1) ? pack_rgba(88, 224, 255, 255)
+                                      : (r->hit ? pack_rgba(255, 232, 92, 255) : pack_rgba(232, 240, 255, 255));
+        draw_circle_outline(fb, r->x, r->y, 3 + r->age, rc);
     }
     for (i = 0; i < MAX_POPUPS; i++) {
         const ScorePopup *sp = &g->popups[i];
@@ -1663,9 +1858,12 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         draw_text(fb, sp->x, sp->y, sp->text, sp->color, 1, pack_rgba(0, 0, 0, 255));
     }
 
-    /* Wii Remote IR aiming crosshair */
-    if (g->input_mode == INPUT_WIIMOTE && g->aim_visible) {
-        draw_crosshair(fb, g->aim_x, g->aim_y);
+    /* Wii Remote IR aiming crosshairs (P1 red/amber, P2 electric cyan) */
+    if (g->p[0].aim_visible) {
+        draw_crosshair(fb, g->p[0].aim_x, g->p[0].aim_y, 0);
+    }
+    if (g->num_players == 2 && g->p[1].aim_visible) {
+        draw_crosshair(fb, g->p[1].aim_x, g->p[1].aim_y, 1);
     }
 
     /* Optional live FPS indicator (hidden when g->fps == 0) */
@@ -1688,12 +1886,82 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
     draw_sky_grad(fb, 0, FB_H, pack_rgba(10, 14, 24, 255), pack_rgba(18, 24, 38, 255));
     draw_rect_outline(fb, 8, 8, FB_W - 16, FB_H - 16, pack_rgba(72, 86, 110, 255));
 
+    if (g->num_players == 2) {
+        draw_text_center(fb, FB_W / 2, 16, "2P COUCH MODE - PLAYING ON TV", pack_rgba(242, 198, 96, 255), 1, 0);
+        if (g->mode == MODE_BLITZ) {
+            uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
+            snprintf(buf, sizeof(buf), "60S BLITZ VS  -  TIME %02uS  -  %s", (unsigned)sec, LOC_NAME[g->cur_loc]);
+        } else if (g->cur_loc == LOC_SUMMIT) {
+            snprintf(buf, sizeof(buf), "2P BOSS FINALE  -  HP %u/%u",
+                     (unsigned)g->boss.hp, (unsigned)(g->boss.max_hp ? g->boss.max_hp : BOSS_MAX_HP_2P));
+        } else {
+            snprintf(buf, sizeof(buf), "2P CO-OP R=%02u  -  %s", (unsigned)(g->round_num ? g->round_num : 1), LOC_NAME[g->cur_loc]);
+        }
+        draw_text_center(fb, FB_W / 2, 30, buf, pack_rgba(218, 228, 242, 255), 1, 0);
+
+        /* Side-by-side P1 (gold) & P2 (cyan) magazines and scores */
+        for (int pid = 0; pid < 2; pid++) {
+            const PlayerState *pl = &g->p[pid];
+            int bx = (pid == 0) ? 16 : 221;
+            int by = 46, bw = 190, bh = 110;
+            uint32_t border = (pid == 1) ? pack_rgba(72, 212, 255, 255) : pack_rgba(236, 184, 72, 255);
+            uint32_t lcol = (pid == 1) ? pack_rgba(128, 232, 255, 255) : pack_rgba(255, 232, 136, 255);
+
+            fill_rect(fb, bx, by, bw, bh, pack_rgba(18, 24, 36, 255));
+            draw_rect_outline(fb, bx, by, bw, bh, border);
+            draw_text_center(fb, bx + bw / 2, by + 7,
+                             pid == 0 ? "P1 - WII REMOTE 1" : "P2 - WII REMOTE 2", lcol, 1, 0);
+
+            if (pl->reload_timer > 0) {
+                draw_text_center(fb, bx + bw / 2, by + 36, "RELOADING...", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
+            } else if (pl->ammo == 0) {
+                uint32_t col = ((g->frame & 10) < 5) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 224, 92, 255);
+                draw_text_center(fb, bx + bw / 2, by + 38, "PRESS A: RELOAD!", col, 1, pack_rgba(0, 0, 0, 255));
+            } else {
+                for (i = 0; i < MAG_SIZE; i++) {
+                    draw_shell_icon(fb, bx + 17 + i * 28, by + 24, (i < pl->ammo), 4);
+                }
+            }
+
+            snprintf(buf, sizeof(buf), "SCORE: %07u", (unsigned)pl->score);
+            draw_text_center(fb, bx + bw / 2, by + 74, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+            snprintf(buf, sizeof(buf), "STREAK:X%u  HITS:%u", (unsigned)game_streak_mult(pl->streak), (unsigned)pl->hits);
+            draw_text_center(fb, bx + bw / 2, by + 90, buf, pack_rgba(186, 200, 220, 255), 1, 0);
+        }
+
+        if (g->cur_loc == LOC_SUMMIT) {
+            for (i = 0; i < PLAYER_MAX_HP; i++) {
+                draw_heart_icon(fb, 182 + i * 24, 166, i < g->player_hp);
+            }
+        } else if (g->mode == MODE_BLITZ) {
+            draw_text_center(fb, FB_W / 2, 170, "BLITZ HEAD-TO-HEAD!", pack_rgba(255, 212, 112, 255), 1, 0);
+        } else {
+            for (i = 0; i < 10; i++) {
+                int ix = 132 + i * 16;
+                uint32_t c = (g->hits_arr[i] == 1) ? pack_rgba(248, 168, 52, 255) :
+                             ((g->hits_arr[i] == 2) ? pack_rgba(182, 54, 54, 255) : pack_rgba(116, 130, 152, 255));
+                fill_rect(fb, ix, 168, 12, 10, c);
+                draw_rect_outline(fb, ix, 168, 12, 10, pack_rgba(12, 14, 20, 255));
+            }
+        }
+
+        fill_rect(fb, BTN_DRC_SWITCH_P1.x, BTN_DRC_SWITCH_P1.y, BTN_DRC_SWITCH_P1.w, BTN_DRC_SWITCH_P1.h,
+                  pack_rgba(26, 62, 42, 255));
+        draw_rect_outline(fb, BTN_DRC_SWITCH_P1.x, BTN_DRC_SWITCH_P1.y, BTN_DRC_SWITCH_P1.w, BTN_DRC_SWITCH_P1.h,
+                          pack_rgba(132, 224, 142, 255));
+        draw_text_center(fb, FB_W / 2, 204, "TAP TO USE GAMEPAD AS P1", pack_rgba(232, 255, 236, 255), 1, 0);
+        return;
+    }
+
+    /* 1-Player Ammo Dashboard */
+    const PlayerState *p1 = &g->p[0];
     draw_text_center(fb, FB_W / 2, 20, "WII REMOTE MODE - PLAYING ON TV", pack_rgba(242, 198, 96, 255), 1, 0);
     if (g->mode == MODE_BLITZ) {
         uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
         snprintf(buf, sizeof(buf), "60S BLITZ  -  TIME %02uS  -  %s", (unsigned)sec, LOC_NAME[g->cur_loc]);
     } else if (g->cur_loc == LOC_SUMMIT) {
-        snprintf(buf, sizeof(buf), "BOSS FINALE  -  BOSS HP %u/%u", (unsigned)g->boss.hp, (unsigned)BOSS_MAX_HP);
+        snprintf(buf, sizeof(buf), "BOSS FINALE  -  BOSS HP %u/%u",
+                 (unsigned)g->boss.hp, (unsigned)(g->boss.max_hp ? g->boss.max_hp : BOSS_MAX_HP));
     } else {
         snprintf(buf, sizeof(buf), "ROUND %02u  -  %s", (unsigned)(g->round_num ? g->round_num : 1), LOC_NAME[g->cur_loc]);
     }
@@ -1702,19 +1970,19 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
     /* Big tactile 6-shell magazine readout */
     fill_rect(fb, 76, 56, 275, 78, pack_rgba(18, 24, 36, 255));
     draw_rect_outline(fb, 76, 56, 275, 78, pack_rgba(236, 184, 72, 255));
-    if (g->reload_timer > 0) {
+    if (p1->reload_timer > 0) {
         draw_text_center(fb, FB_W / 2, 82, "RELOADING...", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
-    } else if (g->ammo == 0) {
+    } else if (p1->ammo == 0) {
         uint32_t col = ((g->frame & 10) < 5) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 224, 92, 255);
         draw_text_center(fb, FB_W / 2, 84, "PRESS A TO RELOAD!", col, 2, pack_rgba(0, 0, 0, 255));
     } else {
         for (i = 0; i < MAG_SIZE; i++) {
-            draw_shell_icon(fb, 94 + i * 42, 72, (i < g->ammo), 5);
+            draw_shell_icon(fb, 94 + i * 42, 72, (i < p1->ammo), 5);
         }
     }
 
     /* Score / Streak / Hearts or Hits */
-    snprintf(buf, sizeof(buf), "SCORE: %07u     STREAK: X%u", (unsigned)g->score, (unsigned)game_streak_mult(g->streak));
+    snprintf(buf, sizeof(buf), "SCORE: %07u     STREAK: X%u", (unsigned)p1->score, (unsigned)game_streak_mult(p1->streak));
     draw_text_center(fb, FB_W / 2, 150, buf, pack_rgba(255, 255, 255, 255), 1, 0);
     if (g->cur_loc == LOC_SUMMIT) {
         for (i = 0; i < PLAYER_MAX_HP; i++) {

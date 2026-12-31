@@ -170,8 +170,8 @@ static int run_autotest(void) {
 
     /* Hit + Streak + Score Popup test on Trillium Lake! */
     g.cur_loc = LOC_TRILLIUM;
-    g.streak = 3;
-    g.score = 3500;
+    g.p[0].streak = 3;
+    g.p[0].score = 3500;
     g.hits_arr[0] = 1; g.hits_arr[1] = 1; g.hits_arr[2] = 1;
     g.ents[0].active = 1;
     g.ents[0].kind = ENT_GOLDEN;
@@ -182,13 +182,13 @@ static int run_autotest(void) {
     g.ents[2].kind = ENT_HIKER;
     g.ents[2].state = SQ_ROAM;
     g.ents[2].x = 112; g.ents[2].y = 124; g.ents[2].cover_slot = 146;
-    g.touch_debounce = 0;
+    g.p[0].touch_debounce = 0;
     tap_at(&g, 214, 126);
     step_n(&g, 4);
     gfx_render_game(&g, fb_logical);
     save_bmp_854x480("build/shots/wiiu_07_hit_streak.bmp", fb_logical);
-    printf("HIT_TEST: score=%u streak=%u ammo=%u\n", (unsigned)g.score, (unsigned)g.streak, (unsigned)g.ammo);
-    if (g.score <= 3500 || g.streak != 4 || g.ammo != 5) {
+    printf("HIT_TEST: score=%u streak=%u ammo=%u\n", (unsigned)g.p[0].score, (unsigned)g.p[0].streak, (unsigned)g.p[0].ammo);
+    if (g.p[0].score <= 3500 || g.p[0].streak != 4 || g.p[0].ammo != 5) {
         fprintf(stderr, "HIT_TEST_FAIL!\n");
         return 1;
     }
@@ -199,7 +199,7 @@ static int run_autotest(void) {
 
     /* DRC Wii Remote Mode Status Dashboard */
     g.input_mode = INPUT_WIIMOTE;
-    g.ammo = 4;
+    g.p[0].ammo = 4;
     gfx_render_drc_status(&g, fb_logical);
     save_bmp_854x480("build/shots/wiiu_09_drc_wiimote_status.bmp", fb_logical);
 
@@ -258,10 +258,10 @@ int main(int argc, char **argv) {
                 if (ev.key.keysym.sym == SDLK_ESCAPE) running = 0;
                 if (ev.key.keysym.sym == SDLK_r || ev.key.keysym.sym == SDLK_q || ev.key.keysym.sym == SDLK_e) {
                     in.reload_pressed = 1;
-                    in.wii_reload = 1;
+                    in.wii[0].reload = 1;
                 }
-                if (ev.key.keysym.sym == SDLK_p) { in.pause_pressed = 1; in.wii_pause = 1; }
-                if (ev.key.keysym.sym == SDLK_TAB) in.wii_activity = 1;
+                if (ev.key.keysym.sym == SDLK_p) { in.pause_pressed = 1; in.wii[0].pause = 1; }
+                if (ev.key.keysym.sym == SDLK_TAB) in.wii[0].activity = 1;
             }
         }
         int mx, my;
