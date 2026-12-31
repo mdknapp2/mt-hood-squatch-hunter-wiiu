@@ -2,14 +2,19 @@
 #include <coreinit/memory.h>
 #include <coreinit/time.h>
 #include <gx2/display.h>
+#include <gx2/draw.h>
 #include <gx2/event.h>
 #include <gx2/mem.h>
+#include <gx2/registers.h>
+#include <gx2/sampler.h>
+#include <gx2/shaders.h>
 #include <gx2/state.h>
 #include <gx2/surface.h>
 #include <gx2/swap.h>
+#include <gx2/texture.h>
+#include <gx2/utils.h>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
-#include <proc_ui/procui.h>
 #include <sndcore2/core.h>
 #include <sndcore2/device.h>
 #include <sndcore2/voice.h>
@@ -19,6 +24,7 @@
 
 #include <malloc.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +33,7 @@
 #include "game.h"
 #include "gfx.h"
 #include "synth.h"
+#include "wiiu_tex_shader.h"
 
 /* wut mounts the Wii U SD card at fs:/vol/external01/ */
 #define SAVE_ROOT_WIIU "fs:/vol/external01/wiiu"
@@ -45,17 +52,30 @@
 /* Fixed 60 Hz simulation step in microseconds */
 #define STEP_US            16667LL
 
+typedef struct {
+    float x, y;
+    uint8_t r, g, b, a;
+    float u, v;
+} QuadVertex;
+
 static uint32_t fb_game[FB_W * FB_H];
 static uint32_t fb_drc_status[FB_W * FB_H];
 static uint32_t fb_tv_standby[FB_W * FB_H];
 
-/* Double-buffered linear staging surfaces so CPU and GPU overlap without GX2DrawDone() stalls */
-static GX2Surface tv_stage[2];
-static GX2Surface drc_stage[2];
-static uint32_t *tv_xlut = NULL;
-static uint32_t *tv_ylut = NULL;
-static uint32_t *drc_xlut = NULL;
-static uint32_t *drc_ylut = NULL;
+/* Tiny 427x240 (~460 KB) GX2 textures scaled to 1080p/720p TV & 480p DRC on the GPU! */
+static WHBGfxShaderGroup g_shader;
+static GX2Sampler g_sampler;
+static QuadVertex *g_quad_verts = NULL;
+static GX2Texture tex_game[2];
+static GX2Texture tex_standby;
+static GX2Texture tex_drc_status;
+
+static const float IDENTITY_PROJ[16] = {
+    1.0f, 0.0f, 0.0f, 0.0f,
+    0.0f, 1.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 1.0f,
+};
 
 static AXVoice *g_voice = NULL;
 static int16_t *g_audio_buf = NULL;
@@ -72,20 +92,12 @@ static volatile uint8_t  g_sfx_queue[SFX_QUEUE_MASK + 1];
 static volatile uint32_t g_sfx_head = 0;
 static volatile uint32_t g_sfx_tail = 0;
 
-static volatile int g_proc_reacquired = 0;
-
 static uint8_t g_drc_rumble_on = 0;
 static uint8_t g_wii_rumble_on = 0;
 static uint8_t RUMBLE_PATTERN[15] = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
 };
-
-static uint32_t on_procui_acquire(void *context) {
-    (void)context;
-    g_proc_reacquired = 1;
-    return 0;
-}
 
 /* ============================================================================
  * SD Card Save Persistence (graceful fallback if SD unavailable)
@@ -112,91 +124,104 @@ static void save_store(const SaveData *s) {
 }
 
 /* ============================================================================
- * Fast Zero-Shader GX2 Staging Surface Blitter (64-bit 2x fast path + row memcpy!)
+ * GPU-Accelerated GX2 Textured-Quad Renderer (427x240 -> 1080p/720p/480p!)
  * ============================================================================ */
 
-static int init_stage_pair(GX2Surface dst[2], const GX2ColorBuffer *cb, uint32_t **xlut, uint32_t **ylut) {
-    uint32_t i, b;
-    for (b = 0; b < 2; b++) {
-        memset(&dst[b], 0, sizeof(dst[b]));
-        dst[b].dim = GX2_SURFACE_DIM_TEXTURE_2D;
-        dst[b].width = cb->surface.width;
-        dst[b].height = cb->surface.height;
-        dst[b].depth = 1;
-        dst[b].mipLevels = 1;
-        dst[b].format = cb->surface.format;
-        dst[b].aa = GX2_AA_MODE1X;
-        dst[b].use = GX2_SURFACE_USE_TEXTURE;
-        dst[b].tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
-        GX2CalcSurfaceSizeAndAlignment(&dst[b]);
+static int init_fb_texture(GX2Texture *tex) {
+    memset(tex, 0, sizeof(*tex));
+    tex->surface.dim = GX2_SURFACE_DIM_TEXTURE_2D;
+    tex->surface.width = FB_W;
+    tex->surface.height = FB_H;
+    tex->surface.depth = 1;
+    tex->surface.mipLevels = 1;
+    tex->surface.format = GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8;
+    tex->surface.aa = GX2_AA_MODE1X;
+    tex->surface.use = GX2_SURFACE_USE_TEXTURE;
+    tex->surface.tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
+    GX2CalcSurfaceSizeAndAlignment(&tex->surface);
 
-        dst[b].image = memalign(dst[b].alignment ? dst[b].alignment : 0x100, dst[b].imageSize);
-        if (!dst[b].image) return 0;
-        memset(dst[b].image, 0, dst[b].imageSize);
-        GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, dst[b].image, dst[b].imageSize);
-    }
+    tex->surface.image = memalign(tex->surface.alignment ? tex->surface.alignment : 0x100,
+                                  tex->surface.imageSize);
+    if (!tex->surface.image) return 0;
+    memset(tex->surface.image, 0, tex->surface.imageSize);
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, tex->surface.image, tex->surface.imageSize);
 
-    *xlut = (uint32_t *)malloc(dst[0].width * sizeof(uint32_t));
-    *ylut = (uint32_t *)malloc(dst[0].height * sizeof(uint32_t));
-    if (!*xlut || !*ylut) return 0;
-
-    for (i = 0; i < dst[0].width; i++)  (*xlut)[i] = (i * FB_W) / dst[0].width;
-    for (i = 0; i < dst[0].height; i++) (*ylut)[i] = (i * FB_H) / dst[0].height;
+    tex->viewFirstMip = 0;
+    tex->viewNumMips = 1;
+    tex->viewFirstSlice = 0;
+    tex->viewNumSlices = 1;
+    tex->compMap = ((uint32_t)GX2_SQ_SEL_R << 24) |
+                   ((uint32_t)GX2_SQ_SEL_G << 16) |
+                   ((uint32_t)GX2_SQ_SEL_B << 8)  |
+                   ((uint32_t)GX2_SQ_SEL_A);
+    GX2InitTextureRegs(tex);
     return 1;
 }
 
-/* Specialized exact 2x2 nearest-neighbor blitter for 427x240 -> 854x480 DRC using 64-bit stores */
-static void blit_2x_854x480(GX2Surface *dst, const uint32_t *src) {
-    uint32_t *pixels = (uint32_t *)dst->image;
-    const uint32_t pitch = dst->pitch;
-    const size_t row_bytes = (size_t)dst->width * sizeof(uint32_t);
-    uint32_t sy, sx;
-
-    for (sy = 0; sy < FB_H; sy++) {
-        const uint32_t *srow = &src[sy * FB_W];
-        uint32_t *drow0 = &pixels[(sy * 2) * pitch];
-        uint32_t *drow1 = drow0 + pitch;
-        uint64_t *dp64 = (uint64_t *)drow0;
-        for (sx = 0; sx < FB_W; sx++) {
-            uint64_t c = (uint64_t)srow[sx];
-            dp64[sx] = (c << 32) | c;
-        }
-        memcpy(drow1, drow0, row_bytes);
+static void upload_fb_texture(GX2Texture *tex, const uint32_t *src) {
+    uint32_t *dst = (uint32_t *)tex->surface.image;
+    const uint32_t pitch = tex->surface.pitch;
+    const size_t row_bytes = (size_t)FB_W * sizeof(uint32_t);
+    uint32_t y;
+    for (y = 0; y < FB_H; y++) {
+        memcpy(&dst[y * pitch], &src[y * FB_W], row_bytes);
     }
-    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, dst->image, dst->imageSize);
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, tex->surface.image, tex->surface.imageSize);
 }
 
-/* Row-duplicated blitter: scales each of the 240 source rows ONCE, then memcpy's repeats */
-static void blit_to_stage(GX2Surface *dst, const uint32_t *src, const uint32_t *xlut, const uint32_t *ylut) {
-    if (dst->width == FB_W * 2 && dst->height == FB_H * 2 && (dst->pitch & 1u) == 0) {
-        blit_2x_854x480(dst, src);
-        return;
-    }
+static int gpu_quad_init(void) {
+    memset(&g_shader, 0, sizeof(g_shader));
+    if (!WHBGfxLoadGFDShaderGroup(&g_shader, 0, WIIU_TEX_SHADER_GSH)) return 0;
+    WHBGfxInitShaderAttribute(&g_shader, "a_position", 0, offsetof(QuadVertex, x), GX2_ATTRIB_FORMAT_FLOAT_32_32);
+    WHBGfxInitShaderAttribute(&g_shader, "a_color",    0, offsetof(QuadVertex, r), GX2_ATTRIB_FORMAT_UNORM_8_8_8_8);
+    WHBGfxInitShaderAttribute(&g_shader, "a_texcoord", 0, offsetof(QuadVertex, u), GX2_ATTRIB_FORMAT_FLOAT_32_32);
+    if (!WHBGfxInitFetchShader(&g_shader)) return 0;
 
-    uint32_t *pixels = (uint32_t *)dst->image;
-    const uint32_t pitch = dst->pitch;
-    const uint32_t w = dst->width;
-    const uint32_t h = dst->height;
-    const size_t row_bytes = (size_t)w * sizeof(uint32_t);
-    uint32_t y, x;
-    uint32_t prev_sy = 0xFFFFFFFFu;
-    uint32_t *prev_drow = NULL;
+    GX2InitSampler(&g_sampler, GX2_TEX_CLAMP_MODE_CLAMP, GX2_TEX_XY_FILTER_MODE_POINT);
 
-    for (y = 0; y < h; y++) {
-        uint32_t sy = ylut[y];
-        uint32_t *drow = &pixels[y * pitch];
-        if (sy == prev_sy && prev_drow) {
-            memcpy(drow, prev_drow, row_bytes);
-        } else {
-            const uint32_t *srow = &src[sy * FB_W];
-            for (x = 0; x < w; x++) {
-                drow[x] = srow[xlut[x]];
-            }
-            prev_sy = sy;
-            prev_drow = drow;
-        }
+    g_quad_verts = (QuadVertex *)memalign(GX2_VERTEX_BUFFER_ALIGNMENT, sizeof(QuadVertex) * 4);
+    if (!g_quad_verts) return 0;
+
+    /* Fullscreen NDC triangle strip: top-left, top-right, bottom-left, bottom-right */
+    g_quad_verts[0] = (QuadVertex){ -1.0f,  1.0f, 255, 255, 255, 255, 0.0f, 0.0f };
+    g_quad_verts[1] = (QuadVertex){  1.0f,  1.0f, 255, 255, 255, 255, 1.0f, 0.0f };
+    g_quad_verts[2] = (QuadVertex){ -1.0f, -1.0f, 255, 255, 255, 255, 0.0f, 1.0f };
+    g_quad_verts[3] = (QuadVertex){  1.0f, -1.0f, 255, 255, 255, 255, 1.0f, 1.0f };
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, g_quad_verts, sizeof(QuadVertex) * 4);
+
+    if (!init_fb_texture(&tex_game[0]) ||
+        !init_fb_texture(&tex_game[1]) ||
+        !init_fb_texture(&tex_standby) ||
+        !init_fb_texture(&tex_drc_status)) {
+        return 0;
     }
-    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, dst->image, dst->imageSize);
+    return 1;
+}
+
+static void draw_fullscreen_tex(const GX2Texture *tex) {
+    GX2SetFetchShader(&g_shader.fetchShader);
+    GX2SetVertexShader(g_shader.vertexShader);
+    GX2SetPixelShader(g_shader.pixelShader);
+    GX2SetDepthOnlyControl(FALSE, FALSE, GX2_COMPARE_FUNC_ALWAYS);
+    GX2SetCullOnlyControl(GX2_FRONT_FACE_CCW, FALSE, FALSE);
+    GX2SetColorControl(GX2_LOGIC_OP_COPY, 0x00, FALSE, TRUE);
+    GX2SetVertexUniformReg(g_shader.vertexShader->uniformVars[0].offset, 16, (const uint32_t *)IDENTITY_PROJ);
+
+    uint32_t loc = g_shader.pixelShader->samplerVars[0].location;
+    GX2SetPixelTexture(tex, loc);
+    GX2SetPixelSampler(&g_sampler, loc);
+    GX2SetAttribBuffer(0, sizeof(QuadVertex) * 4, sizeof(QuadVertex), g_quad_verts);
+    GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
+}
+
+static void gpu_quad_shutdown(void) {
+    GX2DrawDone();
+    if (tex_game[0].surface.image)    free(tex_game[0].surface.image);
+    if (tex_game[1].surface.image)    free(tex_game[1].surface.image);
+    if (tex_standby.surface.image)    free(tex_standby.surface.image);
+    if (tex_drc_status.surface.image) free(tex_drc_status.surface.image);
+    if (g_quad_verts) free(g_quad_verts);
+    WHBGfxFreeShaderGroup(&g_shader);
 }
 
 /* ============================================================================
@@ -349,8 +374,6 @@ int main(int argc, char **argv) {
 
     WHBProcInit();
     WHBGfxInit();
-    ProcUIRegisterCallback(PROCUI_CALLBACK_ACQUIRE, on_procui_acquire, NULL, 50);
-
     KPADInit();
     WPADEnableURCC(TRUE);
 
@@ -358,11 +381,7 @@ int main(int argc, char **argv) {
     synth_init();
     audio_wiiu_init();
 
-    GX2ColorBuffer *tv_cb  = WHBGfxGetTVColourBuffer();
-    GX2ColorBuffer *drc_cb = WHBGfxGetDRCColourBuffer();
-
-    if (!init_stage_pair(tv_stage, tv_cb, &tv_xlut, &tv_ylut) ||
-        !init_stage_pair(drc_stage, drc_cb, &drc_xlut, &drc_ylut)) {
+    if (!gpu_quad_init()) {
         audio_wiiu_shutdown();
         KPADShutdown();
         WHBGfxShutdown();
@@ -370,9 +389,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Pre-render static quiet TV standby screen once into slot 0 */
+    /* Upload static quiet TV standby screen once (427x240) */
     gfx_render_tv_standby(fb_tv_standby);
-    blit_to_stage(&tv_stage[0], fb_tv_standby, tv_xlut, tv_ylut);
+    upload_fb_texture(&tex_standby, fb_tv_standby);
 
     SaveData loaded;
     save_load(&loaded);
@@ -381,12 +400,7 @@ int main(int argc, char **argv) {
 
     uint8_t prev_touch = 0;
     float prev_wii_x = 0.0f, prev_wii_y = 0.0f;
-    InputMode last_mode = INPUT_TOUCH;
-    int tv_slot = 0;
-    int drc_slot = 0;
-    int tv_stage_dirty = 0;
-    int tv_cb_dirty = 1;
-    int drc_cb_dirty = 1;
+    int game_slot = 0;
     uint32_t last_drc_hash = 0;
     int drc_hash_valid = 0;
 
@@ -409,13 +423,6 @@ int main(int argc, char **argv) {
             g.fps = (uint8_t)(fps_frames > 99 ? 99 : fps_frames);
             fps_frames = 0;
             fps_time = now;
-        }
-
-        if (g_proc_reacquired) {
-            g_proc_reacquired = 0;
-            tv_cb_dirty = 1;
-            drc_cb_dirty = 1;
-            accum_us = STEP_US;
         }
 
         InputFrame in;
@@ -481,7 +488,6 @@ int main(int argc, char **argv) {
         int steps = 0;
         while (accum_us >= STEP_US && steps < 4) {
             game_step(&g, &in);
-            /* Consume rising-edge triggers on the first substep only */
             in.pressed = 0;
             in.reload_pressed = 0;
             in.pause_pressed = 0;
@@ -493,7 +499,6 @@ int main(int argc, char **argv) {
             steps++;
         }
         if (steps == 0) {
-            /* Always advance at least 1 step if near VSync boundary */
             game_step(&g, &in);
             if (accum_us > 0) accum_us = 0;
         }
@@ -530,53 +535,36 @@ int main(int argc, char **argv) {
             g.save_dirty = 0;
         }
 
-        /* 6. Dual-screen rendering into alternating double-buffered staging surfaces */
-        if (g.input_mode != last_mode) {
-            last_mode = g.input_mode;
-            tv_stage_dirty = 1;
-            tv_cb_dirty = 1;
-            drc_cb_dirty = 1;
-            drc_hash_valid = 0;
-        }
+        /* 6. Render 427x240 logical frame and upload tiny ~460 KB texture to GPU */
+        game_slot ^= 1;
+        gfx_render_game(&g, fb_game);
+        upload_fb_texture(&tex_game[game_slot], fb_game);
+
+        const GX2Texture *tv_tex;
+        const GX2Texture *drc_tex;
         if (g.input_mode == INPUT_TOUCH) {
-            drc_slot ^= 1;
-            gfx_render_game(&g, fb_game);
-            blit_to_stage(&drc_stage[drc_slot], fb_game, drc_xlut, drc_ylut);
-            drc_cb_dirty = 1;
-            if (tv_stage_dirty) {
-                tv_slot ^= 1;
-                blit_to_stage(&tv_stage[tv_slot], fb_tv_standby, tv_xlut, tv_ylut);
-                tv_stage_dirty = 0;
-                tv_cb_dirty = 1;
-            }
+            tv_tex = &tex_standby;
+            drc_tex = &tex_game[game_slot];
         } else {
-            tv_slot ^= 1;
-            gfx_render_game(&g, fb_game);
-            blit_to_stage(&tv_stage[tv_slot], fb_game, tv_xlut, tv_ylut);
-            tv_cb_dirty = 1;
+            tv_tex = &tex_game[game_slot];
             uint32_t h = drc_status_hash(&g);
             if (!drc_hash_valid || h != last_drc_hash) {
-                drc_slot ^= 1;
                 gfx_render_drc_status(&g, fb_drc_status);
-                blit_to_stage(&drc_stage[drc_slot], fb_drc_status, drc_xlut, drc_ylut);
+                upload_fb_texture(&tex_drc_status, fb_drc_status);
                 last_drc_hash = h;
                 drc_hash_valid = 1;
-                drc_cb_dirty = 1;
             }
+            drc_tex = &tex_drc_status;
         }
 
-        /* Pipelined GX2 present: NO GX2DrawDone() stall — CPU & GPU overlap cleanly! */
-        if (tv_cb_dirty) {
-            GX2CopySurface(&tv_stage[tv_slot], 0, 0, &tv_cb->surface, 0, 0);
-            tv_cb_dirty = 0;
-        }
-        GX2CopyColorBufferToScanBuffer(tv_cb, GX2_SCAN_TARGET_TV);
+        /* 7. Hardware GPU nearest-neighbor quad draw to TV (1080p/720p) & DRC (480p) */
+        WHBGfxBeginRenderTV();
+        draw_fullscreen_tex(tv_tex);
+        WHBGfxFinishRenderTV();
 
-        if (drc_cb_dirty) {
-            GX2CopySurface(&drc_stage[drc_slot], 0, 0, &drc_cb->surface, 0, 0);
-            drc_cb_dirty = 0;
-        }
-        GX2CopyColorBufferToScanBuffer(drc_cb, GX2_SCAN_TARGET_DRC);
+        WHBGfxBeginRenderDRC();
+        draw_fullscreen_tex(drc_tex);
+        WHBGfxFinishRenderDRC();
 
         GX2SwapScanBuffers();
         GX2Flush();
@@ -589,13 +577,7 @@ int main(int argc, char **argv) {
     VPADStopMotor(VPAD_CHAN_0);
     WPADControlMotor(WPAD_CHAN_0, FALSE);
     audio_wiiu_shutdown();
-    GX2DrawDone();
-    if (tv_stage[0].image) free(tv_stage[0].image);
-    if (tv_stage[1].image) free(tv_stage[1].image);
-    if (drc_stage[0].image) free(drc_stage[0].image);
-    if (drc_stage[1].image) free(drc_stage[1].image);
-    free(tv_xlut); free(tv_ylut);
-    free(drc_xlut); free(drc_ylut);
+    gpu_quad_shutdown();
     KPADShutdown();
     WHBGfxShutdown();
     WHBProcShutdown();
