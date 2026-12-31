@@ -85,6 +85,15 @@ typedef enum {
     BOSS_ST_DEFEATED
 } BossState;
 
+/* Live Bonus Target types */
+typedef enum {
+    BONUS_PINECONE = 0, /* Arc-tossed Golden Pine Cone (+1500 x streak) */
+    BONUS_AMMO,         /* Parachuting Ranger Ammo Drop (instant full mag + 500 x streak) */
+    BONUS_CLOCK,        /* Fast Blitz Stopwatch (+5s Blitz timer + 750 x streak) */
+    BONUS_MEDKIT,       /* Parachuting First-Aid Kit (+1 Boss heart + 1000 x streak) */
+    BONUS_UFO           /* Rare Mt. Hood Saucer fly-by (+3000 x streak) */
+} BonusKind;
+
 /* Sound effects IDs */
 typedef enum {
     SFX_NONE = 0,
@@ -104,21 +113,24 @@ typedef enum {
     SFX_BOSS_HIT,
     SFX_SNOWBALL,
     SFX_PLAYER_HURT,
-    SFX_TIMER_TICK
+    SFX_TIMER_TICK,
+    SFX_BONUS
 } SfxId;
 
-#define MAG_SIZE        6
-#define RELOAD_FRAMES   27   /* ~0.45s at 60 Hz */
-#define MAX_ENTITIES    3    /* Up to 2 Sasquatches + 1 optional friendly decoy */
-#define MAX_SNOWBALLS   4    /* Up to 4 simultaneous boss snowballs */
-#define MAX_PARTICLES   48
-#define MAX_POPUPS      6
-#define MAX_RIPPLES     4
+#define MAG_SIZE         6
+#define RELOAD_FRAMES    27   /* ~0.45s at 60 Hz */
+#define MAX_ENTITIES     3    /* Up to 2 Sasquatches + 1 optional friendly decoy */
+#define MAX_SNOWBALLS    4    /* Up to 4 simultaneous boss snowballs */
+#define MAX_BONUSES      2    /* Up to 2 live bonus targets */
+#define MAX_PARTICLES    48
+#define MAX_POPUPS       6
+#define MAX_RIPPLES      4
 
-#define BOSS_MAX_HP     15
-#define BOSS_MAX_HP_2P  24
-#define PLAYER_MAX_HP   3
-#define BLITZ_FRAMES    (60 * 60) /* 60.0 seconds @ 60 Hz */
+#define BOSS_MAX_HP      15
+#define BOSS_MAX_HP_2P   24
+#define PLAYER_MAX_HP    3
+#define BLITZ_FRAMES     (60 * 60) /* 60.0 seconds @ 60 Hz */
+#define BLITZ_MAX_FRAMES (99 * 60) /* Cap stopwatch extensions at 99s */
 
 #define SAVE_MAGIC_V1           0x4D485331u /* "MHS1" */
 #define SAVE_MAGIC              0x4D485332u /* "MHS2" */
@@ -187,6 +199,18 @@ typedef struct {
     float    vz;
     uint8_t  spin;
 } Snowball;
+
+typedef struct {
+    uint8_t  active;
+    uint8_t  kind;          /* BonusKind */
+    int16_t  x, y;
+    int16_t  w, h;
+    float    fx, fy;
+    float    vx, vy;
+    float    gravity;
+    uint16_t age;
+    uint8_t  dir;           /* 0=right, 1=left */
+} BonusTarget;
 
 typedef struct {
     int16_t  x, y;          /* Top-left of giant 44x56 Alpha 'Squatch */
@@ -295,11 +319,13 @@ typedef struct {
     uint8_t   title_sq_dir;
     uint8_t   title_sq_pause;
 
-    /* Hit / Decoy entities, FX */
-    Entity     ents[MAX_ENTITIES];
-    Particle   parts[MAX_PARTICLES];
-    ScorePopup popups[MAX_POPUPS];
-    TapRipple  ripples[MAX_RIPPLES];
+    /* Hit / Decoy entities, Bonus targets, FX */
+    Entity      ents[MAX_ENTITIES];
+    BonusTarget bonuses[MAX_BONUSES];
+    uint16_t    bonus_cd;
+    Particle    parts[MAX_PARTICLES];
+    ScorePopup  popups[MAX_POPUPS];
+    TapRipple   ripples[MAX_RIPPLES];
 
     /* Screen button layout rectangles (logical 427x240) */
     uint8_t   hover_btn;        /* Highlighted button index for Wii Remote */

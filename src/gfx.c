@@ -1248,6 +1248,202 @@ static void draw_snowball(uint32_t *fb, const Snowball *sb) {
     }
 }
 
+static void draw_bonus_target(uint32_t *fb, const BonusTarget *b, uint32_t frame) {
+    int x = b->x;
+    int y = b->y;
+    int dx, dy;
+
+    switch ((BonusKind)b->kind) {
+        case BONUS_PINECONE: {
+            /* 18x18 Golden Pine Cone with pine-needle tuft & twinkling gleam */
+            uint32_t out = pack_rgba(74, 42, 14, 255);
+            uint32_t mid = pack_rgba(232, 168, 42, 255);
+            uint32_t drk = pack_rgba(168, 98, 24, 255);
+            uint32_t hi  = pack_rgba(255, 232, 112, 255);
+            uint32_t leaf = pack_rgba(44, 142, 62, 255);
+
+            /* Pine needle tuft at top */
+            fill_rect(fb, x + 7, y, 4, 3, leaf);
+            put_px(fb, x + 5, y + 1, leaf);
+            put_px(fb, x + 12, y + 1, leaf);
+            put_px(fb, x + 8, y + 2, out);
+            put_px(fb, x + 9, y + 2, out);
+
+            /* Faceted diamond cone body */
+            for (dy = 3; dy < 17; dy++) {
+                int half = (dy <= 9) ? (dy - 1) : (17 - dy + 1);
+                if (half > 7) half = 7;
+                if (half < 1) half = 1;
+                for (dx = -half; dx <= half; dx++) {
+                    int px = x + 9 + dx;
+                    int py = y + dy;
+                    uint32_t c;
+                    if (dx == -half || dx == half || dy == 3 || dy == 16) c = out;
+                    else if (dx < -1 && dy < 10) c = hi;
+                    else if (((dx + dy) & 3) == 0) c = drk;
+                    else c = mid;
+                    put_px(fb, px, py, c);
+                }
+            }
+            if ((frame & 8u) < 4u) {
+                put_px(fb, x + 6, y + 7, pack_rgba(255, 255, 255, 255));
+                put_px(fb, x + 7, y + 6, pack_rgba(255, 255, 255, 255));
+            }
+            break;
+        }
+
+        case BONUS_AMMO: {
+            /* 20x24 Parachuting Ranger Ammo Drop */
+            uint32_t out    = pack_rgba(18, 22, 28, 255);
+            uint32_t orange = pack_rgba(232, 92, 34, 255);
+            uint32_t cream  = pack_rgba(248, 232, 192, 255);
+            uint32_t olive  = pack_rgba(74, 110, 56, 255);
+            uint32_t ol_hi  = pack_rgba(104, 148, 76, 255);
+            uint32_t gold   = pack_rgba(246, 206, 68, 255);
+
+            /* Curved parachute canopy */
+            for (dy = 0; dy <= 7; dy++) {
+                int half = (dy < 3) ? (5 + dy * 2) : 9;
+                if (half > 9) half = 9;
+                for (dx = -half; dx <= half; dx++) {
+                    uint32_t c;
+                    if (dy == 0 || dx == -half || dx == half || dy == 7) c = out;
+                    else if (dx >= -3 && dx <= 3) c = cream;
+                    else c = orange;
+                    put_px(fb, x + 10 + dx, y + dy, c);
+                }
+            }
+            /* Shroud cords */
+            for (dy = 8; dy < 13; dy++) {
+                int off = 8 - (dy - 8);
+                put_px(fb, x + 10 - off, y + dy, out);
+                put_px(fb, x + 10 + off, y + dy, out);
+            }
+            /* Olive-drab metal ammo crate */
+            fill_rect(fb, x + 3, y + 13, 14, 10, olive);
+            fill_rect(fb, x + 4, y + 14, 12, 2, ol_hi);
+            draw_rect_outline(fb, x + 3, y + 13, 14, 10, out);
+            fill_rect(fb, x + 8, y + 13, 4, 2, gold); /* latch */
+            /* Brass shell glyph */
+            fill_rect(fb, x + 9, y + 16, 2, 5, gold);
+            fill_rect(fb, x + 9, y + 16, 2, 2, pack_rgba(218, 56, 48, 255));
+            break;
+        }
+
+        case BONUS_MEDKIT: {
+            /* 20x24 Parachuting Rescue First-Aid Kit */
+            uint32_t out   = pack_rgba(18, 22, 28, 255);
+            uint32_t white = pack_rgba(248, 250, 252, 255);
+            uint32_t red   = pack_rgba(226, 48, 56, 255);
+            uint32_t pulse = ((frame & 16u) < 8u) ? pack_rgba(255, 112, 118, 255) : red;
+
+            /* Rescue parachute canopy */
+            for (dy = 0; dy <= 7; dy++) {
+                int half = (dy < 3) ? (5 + dy * 2) : 9;
+                if (half > 9) half = 9;
+                for (dx = -half; dx <= half; dx++) {
+                    uint32_t c;
+                    if (dy == 0 || dx == -half || dx == half || dy == 7) c = out;
+                    else if (dx >= -3 && dx <= 3) c = red;
+                    else c = white;
+                    put_px(fb, x + 10 + dx, y + dy, c);
+                }
+            }
+            /* Shroud cords */
+            for (dy = 8; dy < 13; dy++) {
+                int off = 8 - (dy - 8);
+                put_px(fb, x + 10 - off, y + dy, out);
+                put_px(fb, x + 10 + off, y + dy, out);
+            }
+            /* White first-aid box with bright red cross */
+            fill_rect(fb, x + 3, y + 13, 14, 10, white);
+            draw_rect_outline(fb, x + 3, y + 13, 14, 10, out);
+            fill_rect(fb, x + 9, y + 15, 2, 6, pulse);
+            fill_rect(fb, x + 7, y + 17, 6, 2, pulse);
+            break;
+        }
+
+        case BONUS_CLOCK: {
+            /* 18x20 Fast Blitz Stopwatch */
+            int cx = x + 9;
+            int cy = y + 11;
+            int r = 7;
+            uint32_t out  = pack_rgba(16, 24, 34, 255);
+            uint32_t gold = pack_rgba(242, 198, 64, 255);
+            uint32_t cyan = pack_rgba(72, 224, 255, 255);
+            uint32_t face = pack_rgba(244, 252, 255, 255);
+
+            /* Top ring & crown button */
+            fill_rect(fb, cx - 2, y + 1, 4, 2, gold);
+            fill_rect(fb, cx - 1, y + 3, 2, 2, out);
+            put_px(fb, cx + 4, y + 4, gold);
+
+            for (dy = -r; dy <= r; dy++) {
+                for (dx = -r; dx <= r; dx++) {
+                    int d2 = dx * dx + dy * dy;
+                    if (d2 > r * r) continue;
+                    uint32_t c;
+                    if (d2 > (r - 1) * (r - 1)) c = out;
+                    else if (d2 > (r - 2) * (r - 2)) c = gold;
+                    else if (d2 > (r - 3) * (r - 3)) c = cyan;
+                    else c = face;
+                    put_px(fb, cx + dx, cy + dy, c);
+                }
+            }
+            /* Spinning clock hand */
+            static const int8_t hx[8] = { 0,  2,  3,  2,  0, -2, -3, -2 };
+            static const int8_t hy[8] = {-3, -2,  0,  2,  3,  2,  0, -2 };
+            int hi = (int)((b->age >> 2) & 7u);
+            put_px(fb, cx, cy, out);
+            put_px(fb, cx + hx[hi] / 2, cy + hy[hi] / 2, out);
+            put_px(fb, cx + hx[hi], cy + hy[hi], pack_rgba(226, 48, 56, 255));
+
+            /* Motion streak opposite flight direction */
+            int sx = b->dir ? (x + 19) : (x - 5);
+            fill_rect(fb, sx, y + 8, 4, 1, cyan);
+            fill_rect(fb, b->dir ? (sx + 1) : (sx - 1), y + 12, 4, 1, pack_rgba(196, 244, 255, 255));
+            break;
+        }
+
+        case BONUS_UFO: {
+            /* 26x14 Rare Mt. Hood Saucer fly-by */
+            uint32_t out    = pack_rgba(14, 22, 28, 255);
+            uint32_t dome   = pack_rgba(88, 242, 212, 255);
+            uint32_t domehi = pack_rgba(228, 255, 248, 255);
+            uint32_t metal  = pack_rgba(176, 194, 214, 255);
+            uint32_t shade  = pack_rgba(104, 122, 146, 255);
+
+            /* Dome */
+            fill_rect(fb, x + 9, y + 1, 8, 4, dome);
+            fill_rect(fb, x + 10, y, 6, 1, out);
+            put_px(fb, x + 8, y + 2, out);
+            put_px(fb, x + 8, y + 3, out);
+            put_px(fb, x + 17, y + 2, out);
+            put_px(fb, x + 17, y + 3, out);
+            fill_rect(fb, x + 10, y + 2, 2, 2, domehi);
+
+            /* Saucer disc */
+            fill_rect(fb, x + 3, y + 4, 20, 2, out);
+            fill_rect(fb, x + 1, y + 6, 24, 3, metal);
+            fill_rect(fb, x + 3, y + 9, 20, 2, shade);
+            fill_rect(fb, x + 6, y + 11, 14, 1, out);
+            draw_rect_outline(fb, x + 1, y + 5, 24, 5, out);
+
+            /* 4 chasing rim lights */
+            int lit = (int)((frame >> 2) & 3u);
+            for (int li = 0; li < 4; li++) {
+                uint32_t lc = (li == lit) ? pack_rgba(255, 232, 72, 255) : pack_rgba(92, 246, 224, 255);
+                fill_rect(fb, x + 5 + li * 5, y + 7, 2, 2, lc);
+            }
+            /* Faint tractor glow pixel under center */
+            if ((frame & 4u) == 0u) {
+                fill_rect_blend(fb, x + 11, y + 12, 4, 2, 92, 246, 224, 110);
+            }
+            break;
+        }
+    }
+}
+
 static void draw_boss_hp_bar(const Game *g, uint32_t *fb) {
     int i;
     int max_hp = g->boss.max_hp > 0 ? g->boss.max_hp : BOSS_MAX_HP;
@@ -1665,6 +1861,11 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                                         (e->state == SQ_HIT && (e->hit_anim & 2)));
                 }
             }
+            for (i = 0; i < MAX_BONUSES; i++) {
+                if (g->bonuses[i].active && g->bonuses[i].kind == BONUS_PINECONE) {
+                    draw_bonus_target(fb, &g->bonuses[i], g->frame);
+                }
+            }
         } else if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY) {
             draw_boss_sprite(fb, &g->boss);
         } else if (g->state == ST_WAVE_END) {
@@ -1689,6 +1890,15 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
             for (; k < end; k++) {
                 uint32_t px = fg[k];
                 if (px & 0xFFu) fb[k] = px;
+            }
+        }
+
+        /* Airborne/parachuting Bonus Targets fly IN FRONT of foreground cover! */
+        if (g->state == ST_WAVE_PLAY || g->state == ST_BOSS_PLAY) {
+            for (i = 0; i < MAX_BONUSES; i++) {
+                if (g->bonuses[i].active && g->bonuses[i].kind != BONUS_PINECONE) {
+                    draw_bonus_target(fb, &g->bonuses[i], g->frame);
+                }
             }
         }
 

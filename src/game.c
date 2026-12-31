@@ -249,6 +249,8 @@ static void enter_title(Game *g) {
     g->hover_btn = 0xFF;
     memset(g->ents, 0, sizeof(g->ents));
     memset(g->snowballs, 0, sizeof(g->snowballs));
+    memset(g->bonuses, 0, sizeof(g->bonuses));
+    g->bonus_cd = 0;
     memset(g->popups, 0, sizeof(g->popups));
     memset(g->ripples, 0, sizeof(g->ripples));
 }
@@ -273,6 +275,8 @@ static void enter_boss_finale(Game *g) {
 
     memset(g->ents, 0, sizeof(g->ents));
     memset(g->snowballs, 0, sizeof(g->snowballs));
+    memset(g->bonuses, 0, sizeof(g->bonuses));
+    g->bonus_cd = 150;
     memset(g->parts, 0, sizeof(g->parts));
     memset(g->popups, 0, sizeof(g->popups));
     memset(g->ripples, 0, sizeof(g->ripples));
@@ -312,6 +316,8 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
     g->blitz_last_sec = 60;
     g->player_hp = PLAYER_MAX_HP;
     memset(g->snowballs, 0, sizeof(g->snowballs));
+    memset(g->bonuses, 0, sizeof(g->bonuses));
+    g->bonus_cd = 120;
     memset(g->parts, 0, sizeof(g->parts));
     memset(g->popups, 0, sizeof(g->popups));
     memset(g->ripples, 0, sizeof(g->ripples));
@@ -409,6 +415,287 @@ static void spawn_wave(Game *g) {
     g->state = ST_WAVE_PLAY;
 }
 
+/* ============================================================================
+ * Live Bonus Targets (Tour, 60s Blitz, and Summit Ridge Boss Finale)
+ * ============================================================================ */
+
+static void spawn_bonus(Game *g) {
+    int i, slot = -1;
+    int has_medkit = 0;
+    int has_clock = 0;
+    int low_ammo = (g->p[0].ammo <= 3 || (g->num_players == 2 && g->p[1].ammo <= 3));
+    uint32_t r;
+    BonusKind kind;
+
+    for (i = 0; i < MAX_BONUSES; i++) {
+        if (!g->bonuses[i].active) {
+            if (slot < 0) slot = i;
+        } else {
+            if (g->bonuses[i].kind == BONUS_MEDKIT) has_medkit = 1;
+            if (g->bonuses[i].kind == BONUS_CLOCK) has_clock = 1;
+        }
+    }
+    if (slot < 0) return;
+
+    r = rng_next(g) % 100u;
+    if (g->state == ST_BOSS_PLAY) {
+        if (g->player_hp < PLAYER_MAX_HP && !has_medkit && r < 45u) {
+            kind = BONUS_MEDKIT;
+        } else if (r < 82u) {
+            kind = BONUS_AMMO;
+        } else {
+            kind = BONUS_UFO;
+        }
+    } else if (g->mode == MODE_BLITZ) {
+        if (!has_clock && r < 32u) {
+            kind = BONUS_CLOCK;
+        } else if (r < (low_ammo ? 68u : 58u)) {
+            kind = BONUS_AMMO;
+        } else if (r < 84u) {
+            kind = BONUS_PINECONE;
+        } else {
+            kind = BONUS_UFO;
+        }
+    } else {
+        if (r < 48u) {
+            kind = BONUS_PINECONE;
+        } else if (r < (low_ammo ? 88u : 82u)) {
+            kind = BONUS_AMMO;
+        } else {
+            kind = BONUS_UFO;
+        }
+    }
+
+    BonusTarget *b = &g->bonuses[slot];
+    memset(b, 0, sizeof(*b));
+    b->kind = (uint8_t)kind;
+
+    switch (kind) {
+        case BONUS_PINECONE:
+            b->w = 18;
+            b->h = 18;
+            b->dir = (uint8_t)(rng_next(g) & 1u);
+            b->fx = b->dir ? (float)rng_range(g, 280, 358) : (float)rng_range(g, 52, 130);
+            b->fy = (float)ground_y_for_loc(g->cur_loc);
+            b->vx = (b->dir ? -1.0f : 1.0f) * (1.6f + (float)(rng_next(g) % 7u) * 0.1f);
+            b->vy = -3.6f;
+            b->gravity = 0.062f;
+            break;
+
+        case BONUS_AMMO:
+            b->w = 20;
+            b->h = 24;
+            b->fx = (float)rng_range(g, 48, FB_W - 68);
+            b->fy = -24.0f;
+            b->vx = 0.0f;
+            b->vy = 0.75f;
+            b->gravity = 0.0f;
+            b->dir = 0;
+            break;
+
+        case BONUS_MEDKIT:
+            b->w = 20;
+            b->h = 24;
+            b->fx = (float)rng_range(g, 56, FB_W - 76);
+            b->fy = -24.0f;
+            b->vx = 0.0f;
+            b->vy = 0.70f;
+            b->gravity = 0.0f;
+            b->dir = 0;
+            break;
+
+        case BONUS_CLOCK:
+            b->w = 18;
+            b->h = 20;
+            b->dir = (uint8_t)(rng_next(g) & 1u);
+            b->fx = b->dir ? (float)FB_W : -18.0f;
+            b->fy = (float)rng_range(g, 34, 78);
+            b->vx = b->dir ? -2.4f : 2.4f;
+            b->vy = 0.0f;
+            b->gravity = 0.0f;
+            break;
+
+        case BONUS_UFO:
+            b->w = 26;
+            b->h = 14;
+            b->dir = (uint8_t)(rng_next(g) & 1u);
+            b->fx = b->dir ? (float)FB_W : -26.0f;
+            b->fy = (float)rng_range(g, 32, 62);
+            b->vx = b->dir ? -3.0f : 3.0f;
+            b->vy = 0.0f;
+            b->gravity = 0.0f;
+            break;
+    }
+
+    b->x = (int16_t)b->fx;
+    b->y = (int16_t)b->fy;
+    b->age = 0;
+    b->active = 1;
+}
+
+static void update_bonuses(Game *g) {
+    int i;
+    int active_cnt = 0;
+
+    for (i = 0; i < MAX_BONUSES; i++) {
+        BonusTarget *b = &g->bonuses[i];
+        if (!b->active) continue;
+
+        b->age++;
+        b->fx += b->vx;
+        b->fy += b->vy;
+        b->vy += b->gravity;
+
+        if (b->kind == BONUS_AMMO || b->kind == BONUS_MEDKIT) {
+            b->fx += ((b->age & 63u) < 32u) ? 0.35f : -0.35f;
+        } else if (b->kind == BONUS_CLOCK) {
+            b->fy += ((b->age & 31u) < 16u) ? 0.35f : -0.35f;
+        } else if (b->kind == BONUS_UFO) {
+            b->fy += ((b->age & 23u) < 12u) ? 0.45f : -0.45f;
+        }
+
+        b->x = (int16_t)b->fx;
+        b->y = (int16_t)b->fy;
+
+        if (b->kind == BONUS_PINECONE) {
+            if (b->y > HUD_Y + 8 || b->x < -32 || b->x > FB_W + 32) {
+                b->active = 0;
+            }
+        } else if (b->kind == BONUS_AMMO || b->kind == BONUS_MEDKIT) {
+            if (b->y > HUD_Y - 6) {
+                b->active = 0;
+            }
+        } else {
+            if (b->x < -36 || b->x > FB_W + 12) {
+                b->active = 0;
+            }
+        }
+
+        if (b->active) active_cnt++;
+    }
+
+    if (g->bonus_cd > 0) {
+        g->bonus_cd--;
+    } else {
+        int cap = (g->mode == MODE_BLITZ) ? 2 : 1;
+        if (active_cnt < cap) {
+            spawn_bonus(g);
+        }
+        if (g->state == ST_BOSS_PLAY) {
+            g->bonus_cd = (uint16_t)rng_range(g, 240, 360);
+        } else if (g->mode == MODE_BLITZ) {
+            g->bonus_cd = (uint16_t)rng_range(g, 160, 260);
+        } else {
+            g->bonus_cd = (uint16_t)rng_range(g, 190, 310);
+        }
+    }
+}
+
+static int try_hit_bonus(Game *g, int pid, int16_t tx, int16_t ty, int pad) {
+    PlayerState *pl = &g->p[pid];
+    int is_2p = (g->num_players == 2);
+    int bp = pad + 2;
+    int i;
+    int16_t gy = ground_y_for_loc(g->cur_loc);
+    int tapped_cover = gfx_is_fg_solid(g->cur_loc, tx, ty);
+
+    for (i = 0; i < MAX_BONUSES; i++) {
+        BonusTarget *b = &g->bonuses[i];
+        if (!b->active) continue;
+        if (tx < b->x - bp || tx > b->x + b->w + bp ||
+            ty < b->y - bp || ty > b->y + b->h + bp) {
+            continue;
+        }
+        if (b->kind == BONUS_PINECONE && tapped_cover && b->y + b->h / 2 > (int)gy + 8) {
+            continue;
+        }
+
+        b->active = 0;
+        pl->streak++;
+        if (pl->streak > pl->max_streak) pl->max_streak = pl->streak;
+        pl->hits++;
+        uint8_t mult = game_streak_mult(pl->streak);
+        uint32_t pts = 0;
+        uint32_t pcol = (pid == 0) ? COL_P1_POPUP : COL_P2_POPUP;
+        uint32_t col = 0xFFFFFFFFu;
+        char buf[16];
+
+        switch ((BonusKind)b->kind) {
+            case BONUS_PINECONE:
+                pts = 1500u * mult;
+                pl->score += pts;
+                push_sfx(g, SFX_BONUS);
+                add_rumble(g, pid, 10);
+                spawn_burst(g, tx, ty, 0xFFE048FFu, 0xD89030FFu, 16);
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d +%u!", pid + 1, (unsigned)pts);
+                else snprintf(buf, sizeof(buf), "+%u CONE!", (unsigned)pts);
+                col = is_2p ? pcol : 0xFFE048FFu;
+                break;
+
+            case BONUS_AMMO:
+                pts = 500u * mult;
+                pl->score += pts;
+                pl->ammo = MAG_SIZE;
+                pl->reload_timer = 0;
+                pl->empty_flash = 0;
+                push_sfx(g, SFX_BONUS);
+                add_rumble(g, pid, 10);
+                spawn_burst(g, tx, ty, 0x90FF88FFu, 0xFFE066FFu, 16);
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d AMMO!", pid + 1);
+                else snprintf(buf, sizeof(buf), "FULL AMMO!");
+                col = is_2p ? pcol : 0x90FF88FFu;
+                break;
+
+            case BONUS_CLOCK: {
+                pts = 750u * mult;
+                pl->score += pts;
+                uint32_t nt = (uint32_t)g->blitz_timer + 300u;
+                if (nt > BLITZ_MAX_FRAMES) nt = BLITZ_MAX_FRAMES;
+                g->blitz_timer = (uint16_t)nt;
+                g->blitz_last_sec = (uint8_t)((g->blitz_timer + 59u) / 60u);
+                push_sfx(g, SFX_BONUS);
+                add_rumble(g, pid, 10);
+                spawn_burst(g, tx, ty, 0x6CEEFFFFu, 0xFFFFFFFFu, 16);
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d +5 SEC!", pid + 1);
+                else snprintf(buf, sizeof(buf), "+5 SECONDS!");
+                col = is_2p ? pcol : 0x6CEEFFFFu;
+                break;
+            }
+
+            case BONUS_MEDKIT:
+                pts = 1000u * mult;
+                pl->score += pts;
+                if (g->player_hp < PLAYER_MAX_HP) g->player_hp++;
+                push_sfx(g, SFX_BONUS);
+                add_rumble(g, pid, 11);
+                spawn_burst(g, tx, ty, 0xFF6B7BFFu, 0xFFFFFFFFu, 18);
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d +1 HP!", pid + 1);
+                else snprintf(buf, sizeof(buf), "+1 HEART!");
+                col = is_2p ? pcol : 0xFF8899FFu;
+                break;
+
+            case BONUS_UFO:
+                pts = 3000u * mult;
+                pl->score += pts;
+                push_sfx(g, SFX_GOLDEN);
+                add_rumble(g, pid, 14);
+                spawn_burst(g, tx, ty, 0x7CFFE0FFu, 0xFFE048FFu, 26);
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d +%u!", pid + 1, (unsigned)pts);
+                else snprintf(buf, sizeof(buf), "+%u UFO!", (unsigned)pts);
+                col = is_2p ? pcol : 0x7CFFE0FFu;
+                break;
+        }
+
+        update_high_score(g, pid);
+        spawn_ripple(g, tx, ty, 1, (uint8_t)pid);
+        spawn_popup(g, (int16_t)(b->x - 8), (int16_t)(b->y - 8), buf, col);
+        if (pl->ammo == 0) pl->empty_flash = 70;
+        return 1;
+    }
+
+    return 0;
+}
+
 static void handle_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) {
     PlayerState *pl = &g->p[pid];
     int is_2p = (g->num_players == 2);
@@ -431,6 +718,9 @@ static void handle_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) {
     g->muzzle_flash = 3;
     push_sfx(g, SFX_SHOT);
     add_rumble(g, pid, 5);
+
+    /* Priority: live bonus targets take precedence over decoys/entities */
+    if (try_hit_bonus(g, pid, tx, ty, pad)) return;
 
     /* Reject hit if player tapped deep behind opaque foreground cover! */
     int tapped_cover = gfx_is_fg_solid(g->cur_loc, tx, ty);
@@ -605,7 +895,10 @@ static void handle_boss_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) 
         }
     }
 
-    /* 2. Check Alpha 'Squatch Boss hit (blocked if ducked behind snow ridge!) */
+    /* 2. Live bonus targets take priority over the boss body (snowballs stay highest) */
+    if (try_hit_bonus(g, pid, tx, ty, pad)) return;
+
+    /* 3. Check Alpha 'Squatch Boss hit (blocked if ducked behind snow ridge!) */
     Boss *b = &g->boss;
     int tapped_cover = gfx_is_fg_solid(LOC_SUMMIT, tx, ty);
     if (b->state != BOSS_ST_DEFEATED &&
@@ -642,6 +935,7 @@ static void handle_boss_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) 
 
             b->state = BOSS_ST_DEFEATED;
             memset(g->snowballs, 0, sizeof(g->snowballs));
+            memset(g->bonuses, 0, sizeof(g->bonuses));
             spawn_burst(g, (int16_t)(b->x + BOSS_W / 2), (int16_t)(b->y + BOSS_H / 2), 0xFFE048FFu, 0xFFFFFFFFu, 32);
             if (is_2p) snprintf(buf, sizeof(buf), "P%d KO!", pid + 1);
             else snprintf(buf, sizeof(buf), "+%u BOSS!", (unsigned)bonus);
@@ -786,6 +1080,7 @@ static void update_boss(Game *g) {
             if (g->player_hp > 0) g->player_hp--;
             if (g->player_hp == 0) {
                 memset(g->snowballs, 0, sizeof(g->snowballs));
+                memset(g->bonuses, 0, sizeof(g->bonuses));
                 g->music_track = 0;
                 push_sfx(g, SFX_GAMEOVER);
                 g->state = ST_GAMEOVER;
@@ -1000,6 +1295,7 @@ static void update_entities(Game *g) {
             if (g->ents[i].slot_idx < 10 && g->hits_arr[g->ents[i].slot_idx] == 1) got++;
         }
         g->sky_warn = 0;
+        memset(g->bonuses, 0, sizeof(g->bonuses));
         g->wave_result = g->decoy_hit_wave ? 2 : (got > 0 ? 1 : 0);
         g->popup_y = 176;
         g->state_timer = 76;
@@ -1314,6 +1610,8 @@ void game_step(Game *g, const InputFrame *in) {
                 g->wave_idx = 0;
                 g->p[0].ammo = MAG_SIZE; g->p[0].reload_timer = 0;
                 g->p[1].ammo = MAG_SIZE; g->p[1].reload_timer = 0;
+                memset(g->bonuses, 0, sizeof(g->bonuses));
+                g->bonus_cd = (g->mode == MODE_BLITZ) ? 135 : 115;
                 g->round_quota = (uint8_t)(6 + ((g->round_num - 1) / 2));
                 if (g->round_quota > 9) g->round_quota = 9;
                 push_sfx(g, SFX_CLEAR);
@@ -1373,6 +1671,7 @@ void game_step(Game *g, const InputFrame *in) {
                 }
                 if (g->blitz_timer == 0) {
                     update_high_score(g, 0);
+                    memset(g->bonuses, 0, sizeof(g->bonuses));
                     uint32_t top = (g->p[0].score >= g->p[1].score) ? g->p[0].score : g->p[1].score;
                     push_sfx(g, (top >= 25000u) ? SFX_PERFECT : SFX_CLEAR);
                     g->state = ST_GAMEOVER;
@@ -1382,6 +1681,7 @@ void game_step(Game *g, const InputFrame *in) {
                 }
             }
 
+            update_bonuses(g);
             update_entities(g);
             break;
         }
@@ -1485,6 +1785,7 @@ void game_step(Game *g, const InputFrame *in) {
                 }
             }
             if (g->paused || g->state != ST_BOSS_PLAY) break;
+            update_bonuses(g);
             update_boss(g);
             break;
         }

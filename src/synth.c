@@ -170,6 +170,9 @@ void synth_play_sfx(SfxId id) {
         case SFX_TIMER_TICK:
             sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.05f);
             break;
+        case SFX_BONUS:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.28f);
+            break;
         default:           sfx.total_samples = 0; sfx.id = SFX_NONE; break;
     }
 }
@@ -331,6 +334,15 @@ static float render_sfx_sample(void) {
             sfx.phase = wrap_phase(sfx.phase + 980.0f * inv_sr);
             out = sq_wave(sfx.phase, 0.5f) * (1.0f - p) * 0.22f;
             break;
+
+        case SFX_BONUS: {
+            static const float notes[4] = {659.25f, 880.00f, 1174.66f, 1567.98f};
+            int idx = (int)(p * 4.0f);
+            if (idx > 3) idx = 3;
+            sfx.phase = wrap_phase(sfx.phase + notes[idx] * inv_sr);
+            out = (sq_wave(sfx.phase, 0.25f) * 0.30f + tri_wave(sfx.phase) * 0.22f) * (1.0f - p * 0.55f);
+            break;
+        }
 
         default:
             break;
