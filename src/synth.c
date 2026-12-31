@@ -10,6 +10,12 @@ typedef struct {
     uint32_t total_samples;
     float    phase;
     float    phase2;
+    float    env1;
+    float    decay1;
+    float    env2;
+    float    decay2;
+    float    freq;
+    float    freq_decay;
 } SfxState;
 
 static SfxState sfx;
@@ -22,12 +28,14 @@ static float mus_phase1 = 0.0f;
 static float mus_phase2 = 0.0f;
 static uint32_t mus_sample = 0;
 static uint32_t amb_sample = 0;
+static float amb_phase1 = 0.0f;
+static float amb_phase2 = 0.0f;
 static uint32_t noise_lfsr = 0xACE1u;
 
 static inline float next_noise(void) {
     uint32_t bit = ((noise_lfsr >> 0) ^ (noise_lfsr >> 2) ^ (noise_lfsr >> 3) ^ (noise_lfsr >> 5)) & 1u;
     noise_lfsr = (noise_lfsr >> 1) | (bit << 15);
-    return ((float)(noise_lfsr & 0xFFFFu) / 32767.5f) - 1.0f;
+    return ((float)(noise_lfsr & 0xFFFFu) * (1.0f / 32767.5f)) - 1.0f;
 }
 
 static inline float sq_wave(float ph, float duty) {
@@ -63,6 +71,7 @@ void synth_init(void) {
     muted = 0;
     amb_on = 0;
     mus_phase1 = mus_phase2 = 0.0f;
+    amb_phase1 = amb_phase2 = 0.0f;
     mus_sample = amb_sample = 0;
     noise_lfsr = 0xACE1u;
 }
@@ -89,14 +98,36 @@ void synth_play_sfx(SfxId id) {
     sfx.sample_pos = 0;
     sfx.phase = 0.0f;
     sfx.phase2 = 0.0f;
+    sfx.env1 = 1.0f;
+    sfx.decay1 = 1.0f;
+    sfx.env2 = 1.0f;
+    sfx.decay2 = 1.0f;
+    sfx.freq = 180.0f;
+    sfx.freq_decay = 1.0f;
     switch (id) {
-        case SFX_SHOT:     sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.20f); break;
-        case SFX_EMPTY:    sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.06f); break;
-        case SFX_RELOAD:   sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.26f); break;
+        case SFX_SHOT:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.20f);
+            sfx.decay1 = 0.9995001f;     /* exp(-24/48000) */
+            sfx.decay2 = 0.9996251f;     /* exp(-18/48000) */
+            sfx.freq = 180.0f;
+            sfx.freq_decay = 0.9995418f; /* exp(-22/48000) */
+            break;
+        case SFX_EMPTY:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.06f);
+            sfx.decay1 = 0.9980228f;     /* exp(-95/48000) */
+            break;
+        case SFX_RELOAD:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.26f);
+            sfx.decay1 = 0.9991254f;     /* exp(-42/48000) */
+            sfx.decay2 = 0.9992919f;     /* exp(-34/48000) */
+            break;
         case SFX_HIT:      sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.34f); break;
         case SFX_GOLDEN:   sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.50f); break;
         case SFX_DECOY:    sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.38f); break;
-        case SFX_LAUGH:    sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.62f); break;
+        case SFX_LAUGH:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.62f);
+            sfx.decay1 = 0.9995418f;     /* exp(-22/48000) */
+            break;
         case SFX_RUSTLE:   sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.14f); break;
         case SFX_BLIP:     sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.06f); break;
         case SFX_CLEAR:    sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.85f); break;
@@ -111,38 +142,43 @@ static float render_sfx_sample(void) {
         sfx.id = SFX_NONE;
         return 0.0f;
     }
-    float t = (float)sfx.sample_pos / (float)SYNTH_RATE;
+    const float inv_sr = 1.0f / (float)SYNTH_RATE;
     float p = (float)sfx.sample_pos / (float)sfx.total_samples;
     float out = 0.0f;
-    float inv_sr = 1.0f / (float)SYNTH_RATE;
 
     switch (sfx.id) {
         case SFX_SHOT: {
-            float n = next_noise() * expf(-t * 24.0f) * 0.70f;
-            float freq = 180.0f * expf(-t * 22.0f) + 45.0f;
-            sfx.phase = wrap_phase(sfx.phase + freq * inv_sr);
-            out = n + tri_wave(sfx.phase) * expf(-t * 18.0f) * 0.55f;
+            float n = next_noise() * sfx.env1 * 0.70f;
+            float f = sfx.freq + 45.0f;
+            sfx.phase = wrap_phase(sfx.phase + f * inv_sr);
+            out = n + tri_wave(sfx.phase) * sfx.env2 * 0.55f;
+            sfx.env1 *= sfx.decay1;
+            sfx.env2 *= sfx.decay2;
+            sfx.freq *= sfx.freq_decay;
             break;
         }
         case SFX_EMPTY:
-            out = next_noise() * expf(-t * 95.0f) * 0.40f;
+            out = next_noise() * sfx.env1 * 0.40f;
+            sfx.env1 *= sfx.decay1;
             break;
 
         case SFX_RELOAD: {
             /* Crisp two-stage shotgun pump/click! */
-            if (t < 0.11f) {
-                float lt = t;
+            const uint32_t stage2_pos = (uint32_t)(SYNTH_RATE * 0.11f);
+            if (sfx.sample_pos < stage2_pos) {
                 sfx.phase = wrap_phase(sfx.phase + 290.0f * inv_sr);
-                out = (next_noise() * 0.35f + sq_wave(sfx.phase, 0.5f) * 0.25f) * expf(-lt * 42.0f);
+                out = (next_noise() * 0.35f + sq_wave(sfx.phase, 0.5f) * 0.25f) * sfx.env1;
+                sfx.env1 *= sfx.decay1;
             } else {
-                float lt = t - 0.11f;
                 sfx.phase = wrap_phase(sfx.phase + 480.0f * inv_sr);
-                out = (next_noise() * 0.30f + sq_wave(sfx.phase, 0.5f) * 0.35f) * expf(-lt * 34.0f);
+                out = (next_noise() * 0.30f + sq_wave(sfx.phase, 0.5f) * 0.35f) * sfx.env2;
+                sfx.env2 *= sfx.decay2;
             }
             break;
         }
 
         case SFX_HIT: {
+            float t = (float)sfx.sample_pos * inv_sr;
             float f = (t < 0.10f) ? (620.0f - t * 2800.0f) : (t < 0.21f ? 659.25f : 880.00f);
             sfx.phase = wrap_phase(sfx.phase + f * inv_sr);
             out = sq_wave(sfx.phase, 0.5f) * (1.0f - p) * 0.40f;
@@ -160,7 +196,7 @@ static float render_sfx_sample(void) {
 
         case SFX_DECOY: {
             /* Comic low buzzer "uh-oh!" */
-            float f = (t < 0.18f) ? 165.0f : 122.0f;
+            float f = (sfx.sample_pos < (uint32_t)(SYNTH_RATE * 0.18f)) ? 165.0f : 122.0f;
             sfx.phase = wrap_phase(sfx.phase + f * inv_sr);
             out = sq_wave(sfx.phase, 0.5f) * (1.0f - p) * 0.45f;
             break;
@@ -168,17 +204,22 @@ static float render_sfx_sample(void) {
 
         case SFX_LAUGH: {
             /* Cheeky "Heh-heh-heh-heh!" */
-            int seg = (int)(t / 0.095f);
-            float lt = t - seg * 0.095f;
-            float f = (seg & 1) ? 310.0f : 395.0f;
+            const uint32_t seg_len = (uint32_t)(SYNTH_RATE * 0.095f);
+            uint32_t seg = sfx.sample_pos / seg_len;
+            if ((sfx.sample_pos % seg_len) == 0) sfx.env1 = 1.0f;
+            float f = (seg & 1u) ? 310.0f : 395.0f;
             sfx.phase = wrap_phase(sfx.phase + f * inv_sr);
-            out = sq_wave(sfx.phase, 0.25f) * expf(-lt * 22.0f) * 0.38f;
+            out = sq_wave(sfx.phase, 0.25f) * sfx.env1 * 0.38f;
+            sfx.env1 *= sfx.decay1;
             break;
         }
 
-        case SFX_RUSTLE:
-            out = next_noise() * sinf(p * 3.14159f) * 0.20f;
+        case SFX_RUSTLE: {
+            /* Smooth parabolic bell 4*p*(1-p) instead of sinf(p*pi) */
+            float bell = 4.0f * p * (1.0f - p);
+            out = next_noise() * bell * 0.20f;
             break;
+        }
 
         case SFX_BLIP:
             sfx.phase = wrap_phase(sfx.phase + 720.0f * inv_sr);
@@ -217,7 +258,7 @@ static float render_sfx_sample(void) {
     }
 
     /* Smooth tail fade-out prevents clicks & guarantees exact 0.0f end! */
-    if (p > 0.90f) out *= (1.0f - p) / 0.10f;
+    if (p > 0.90f) out *= (1.0f - p) * 10.0f;
     sfx.sample_pos++;
     if (sfx.sample_pos >= sfx.total_samples) {
         sfx.id = SFX_NONE;
@@ -227,20 +268,28 @@ static float render_sfx_sample(void) {
 
 static float render_ambient_sample(void) {
     if (!amb_on) return 0.0f;
-    float t = (float)amb_sample / (float)SYNTH_RATE;
+    const float inv_sr = 1.0f / (float)SYNTH_RATE;
     amb_sample++;
     switch (amb_loc) {
         case LOC_RAMONA:
             /* Soft misty waterfall hush */
             return next_noise() * 0.025f;
-        case LOC_TIMBERLINE:
-            /* Gentle alpine breeze swell */
-            return next_noise() * (0.015f + 0.015f * sinf(t * 0.7f));
+        case LOC_TIMBERLINE: {
+            /* Gentle alpine breeze swell using triangle LFO (no sinf!) */
+            amb_phase1 = wrap_phase(amb_phase1 + 0.11f * inv_sr);
+            float lfo = 0.5f + 0.5f * tri_wave(amb_phase1);
+            return next_noise() * (0.012f + 0.018f * lfo);
+        }
         case LOC_LOSTLAKE: {
-            /* Quiet night cricket chirp pulses */
-            float cyc = fmodf(t, 1.8f);
-            if (cyc < 0.08f) {
-                return sinf(t * TWO_PI * 4200.0f) * sinf(cyc / 0.08f * 3.14159f) * 0.028f;
+            /* Quiet night cricket chirp pulses (no sinf/fmodf!) */
+            const uint32_t period = (uint32_t)(SYNTH_RATE * 1.8f);
+            const uint32_t chirp_len = (uint32_t)(SYNTH_RATE * 0.08f);
+            uint32_t cyc = amb_sample % period;
+            if (cyc < chirp_len) {
+                float u = (float)cyc / (float)chirp_len;
+                float bell = 4.0f * u * (1.0f - u);
+                amb_phase2 = wrap_phase(amb_phase2 + 4200.0f * inv_sr);
+                return tri_wave(amb_phase2) * bell * 0.028f;
             }
             return 0.0f;
         }

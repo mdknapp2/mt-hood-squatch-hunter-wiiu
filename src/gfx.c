@@ -7,6 +7,7 @@
 /* Pre-rendered caches for all 4 locations + title backdrop (tiny: ~400 KB each, 2 MB total on Wii U 2 GB RAM) */
 static uint32_t bg_cache[NUM_LOCATIONS][FB_W * FB_H];
 static uint32_t fg_layer[NUM_LOCATIONS][FB_W * FB_H]; /* alpha > 0 = opaque foreground cover */
+static int      fg_min_y[NUM_LOCATIONS];
 static uint32_t title_bg[FB_W * FB_H];
 static uint32_t tv_standby_bg[FB_W * FB_H];
 static uint8_t  gfx_ready = 0;
@@ -715,11 +716,22 @@ static void build_tv_standby(uint32_t *bg) {
 }
 
 void gfx_init(void) {
+    int loc, y, x;
     if (gfx_ready) return;
     build_trillium(bg_cache[LOC_TRILLIUM], fg_layer[LOC_TRILLIUM]);
     build_timberline(bg_cache[LOC_TIMBERLINE], fg_layer[LOC_TIMBERLINE]);
     build_ramona(bg_cache[LOC_RAMONA], fg_layer[LOC_RAMONA]);
     build_lostlake(bg_cache[LOC_LOSTLAKE], fg_layer[LOC_LOSTLAKE]);
+    for (loc = 0; loc < NUM_LOCATIONS; loc++) {
+        int min_y = HUD_Y;
+        for (y = 0; y < HUD_Y && min_y == HUD_Y; y++) {
+            const uint32_t *row = &fg_layer[loc][y * FB_W];
+            for (x = 0; x < FB_W; x++) {
+                if (row[x] & 0xFFu) { min_y = y; break; }
+            }
+        }
+        fg_min_y[loc] = min_y;
+    }
     build_title_bg(title_bg);
     build_tv_standby(tv_standby_bg);
     gfx_ready = 1;
@@ -1274,9 +1286,11 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         /* Composite true peek-a-boo foreground cover OVER sprites! */
         {
             const uint32_t *fg = fg_layer[g->cur_loc];
-            int k;
-            for (k = 0; k < FB_W * HUD_Y; k++) {
-                if (fg[k] & 0xFFu) fb[k] = fg[k];
+            int k = fg_min_y[g->cur_loc] * FB_W;
+            const int end = FB_W * HUD_Y;
+            for (; k < end; k++) {
+                uint32_t px = fg[k];
+                if (px & 0xFFu) fb[k] = px;
             }
         }
 
