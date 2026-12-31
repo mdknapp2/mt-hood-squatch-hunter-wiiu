@@ -75,6 +75,16 @@ static const float BOSS_BASS[16] = {
     146.83f, 146.83f, 174.61f, 174.61f, 116.54f, 130.81f, 110.00f, 130.81f,
 };
 
+/* Charlie's Bar / Bonus Stage: bouncy 16-step G major mountain-pub honky-tonk rag */
+static const float TAVERN_MEL[16] = {
+    392.00f, 493.88f, 587.33f, 659.25f, 587.33f, 493.88f, 440.00f, 493.88f,
+    523.25f, 659.25f, 587.33f, 493.88f, 440.00f, 392.00f, 493.88f, 587.33f,
+};
+static const float TAVERN_BASS[16] = {
+    196.00f, 146.83f, 196.00f, 146.83f, 196.00f, 146.83f, 146.83f, 196.00f,
+    130.81f, 196.00f, 130.81f, 196.00f, 146.83f, 196.00f, 146.83f,   0.00f,
+};
+
 void synth_init(void) {
     memset(&sfx, 0, sizeof(sfx));
     music_on = 0;
@@ -441,6 +451,21 @@ void synth_render_mono(int16_t *out, int samples) {
             }
             mus_sample++;
             mix += render_ambient_sample();
+        } else if (music_on == 3) {
+            uint32_t tlen = (uint32_t)(SYNTH_RATE * 0.145f);
+            uint32_t step = (mus_sample / tlen) % 16;
+            float mel_f = TAVERN_MEL[step];
+            float bas_f = TAVERN_BASS[step];
+            float env = 1.0f - 0.50f * ((float)(mus_sample % tlen) / (float)tlen);
+            if (mel_f > 0.0f) {
+                mus_phase1 = wrap_phase(mus_phase1 + mel_f * inv_sr);
+                mix += sq_wave(mus_phase1, 0.35f) * env * 0.13f;
+            }
+            if (bas_f > 0.0f) {
+                mus_phase2 = wrap_phase(mus_phase2 + bas_f * inv_sr);
+                mix += tri_wave(mus_phase2) * env * 0.19f;
+            }
+            mus_sample++;
         } else {
             mix += render_ambient_sample();
         }

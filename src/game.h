@@ -10,33 +10,62 @@
 
 /* Game modes */
 typedef enum {
-    MODE_TOUR_1SQ = 0,  /* Classic 1-Sasquatch 4-location tour -> Summit Ridge Boss Finale */
-    MODE_TOUR_2SQ = 1,  /* Classic 2-Sasquatch 4-location tour -> Summit Ridge Boss Finale */
-    MODE_BLITZ    = 2,  /* 60-Second 'Squatch Blitz high-score rush (or 2P Versus!) */
-    MODE_BOSS     = 3   /* Direct Summit Ridge Alpha 'Squatch Boss battle (from Location Select) */
+    MODE_TOUR_1SQ = 0,      /* Classic 1-Sasquatch 4-location tour -> Bonus Stages -> Boss Finale */
+    MODE_TOUR_2SQ = 1,      /* Classic 2-Sasquatch 4-location tour -> Bonus Stages -> Boss Finale */
+    MODE_BLITZ    = 2,      /* 60-Second 'Squatch Blitz high-score rush (or 2P Versus!) */
+    MODE_BOSS     = 3,      /* Direct Summit Ridge Alpha 'Squatch Boss battle (from Location Select) */
+    MODE_BONUS_CHARLIE = 4, /* Direct replay: Charlie's Bar Beer Heist (Govt. Camp) */
+    MODE_BONUS_BERRY   = 5  /* Direct replay: Huckleberry Clay Shoot */
 } GameMode;
 
 /* Game states */
 typedef enum {
     ST_TITLE = 0,
     ST_LOC_SELECT,
+    ST_STORY,               /* Comic story card cutscene (intro, beats, ending) */
     ST_ROUND_INIT,
     ST_WAVE_PLAY,
     ST_WAVE_END,
     ST_ROUND_END,
+    ST_BONUS_PLAY,          /* 20-second arcade Bonus Stage (Charlie's Bar / Huckleberry) */
+    ST_BONUS_END,           /* Bonus Stage tally & unlock banner */
     ST_BOSS_INTRO,
     ST_BOSS_PLAY,
     ST_BOSS_VICTORY,
     ST_GAMEOVER
 } GameState;
 
-/* Locations (4 Tour locations + Summit Ridge Boss Finale) */
+/* Comic story card beats */
+typedef enum {
+    STORY_INTRO = 0,
+    STORY_TIMBERLINE,
+    STORY_CHARLIES,
+    STORY_RAMONA,
+    STORY_BERRY,
+    STORY_LOSTLAKE,
+    STORY_SUMMIT,
+    STORY_ENDING,
+    NUM_STORIES
+} StoryId;
+
+/* Bonus stage target kinds */
+typedef enum {
+    HT_BEER_SQUATCH = 0,    /* 'Squatch stealing a cold pint at Charlie's Bar (+1000 x streak) */
+    HT_BEER_GOLD,           /* Fast Golden 'Squatch with double pints (+2500 x streak) */
+    HT_BARTENDER,           /* Friendly Charlie the bartender (DON'T SHOOT! -500) */
+    HT_PRETZEL,             /* Arc-tossed pretzel/coaster across the bar (+1500 x streak) */
+    HT_CLAY_BERRY,          /* Purple huckleberry clay disc (+800 x streak) */
+    HT_CLAY_PIE             /* Fast golden huckleberry pie tin (+2000 x streak) */
+} HeistKind;
+
+/* Locations (4 Tour locations + Summit Ridge Boss + Charlie's Bar Govt. Camp) */
 typedef enum {
     LOC_TRILLIUM = 0,
     LOC_TIMBERLINE,
     LOC_RAMONA,
     LOC_LOSTLAKE,
     LOC_SUMMIT,
+    LOC_CHARLIES,
     NUM_LOCATIONS
 } LocationId;
 
@@ -117,24 +146,28 @@ typedef enum {
     SFX_BONUS
 } SfxId;
 
-#define MAG_SIZE         6
-#define RELOAD_FRAMES    27   /* ~0.45s at 60 Hz */
-#define MAX_ENTITIES     3    /* Up to 2 Sasquatches + 1 optional friendly decoy */
-#define MAX_SNOWBALLS    4    /* Up to 4 simultaneous boss snowballs */
-#define MAX_BONUSES      2    /* Up to 2 live bonus targets */
-#define MAX_PARTICLES    48
-#define MAX_POPUPS       6
-#define MAX_RIPPLES      4
+#define MAG_SIZE            6
+#define RELOAD_FRAMES       27   /* ~0.45s at 60 Hz */
+#define MAX_ENTITIES        3    /* Up to 2 Sasquatches + 1 optional friendly decoy */
+#define MAX_SNOWBALLS       4    /* Up to 4 simultaneous boss snowballs */
+#define MAX_BONUSES         2    /* Up to 2 live bonus targets */
+#define MAX_HEIST           5    /* Up to 5 simultaneous Bonus Stage targets */
+#define MAX_PARTICLES       48
+#define MAX_POPUPS          6
+#define MAX_RIPPLES         4
 
-#define BOSS_MAX_HP      15
-#define BOSS_MAX_HP_2P   24
-#define PLAYER_MAX_HP    3
-#define BLITZ_FRAMES     (60 * 60) /* 60.0 seconds @ 60 Hz */
-#define BLITZ_MAX_FRAMES (99 * 60) /* Cap stopwatch extensions at 99s */
+#define BOSS_MAX_HP         15
+#define BOSS_MAX_HP_2P      24
+#define PLAYER_MAX_HP       3
+#define BLITZ_FRAMES        (60 * 60) /* 60.0 seconds @ 60 Hz */
+#define BLITZ_MAX_FRAMES    (99 * 60) /* Cap stopwatch extensions at 99s */
+#define BONUS_STAGE_FRAMES  (20 * 60) /* 20.0 second Bonus Stage @ 60 Hz */
 
-#define SAVE_MAGIC_V1           0x4D485331u /* "MHS1" */
-#define SAVE_MAGIC              0x4D485332u /* "MHS2" */
-#define SAVE_FLAG_BOSS_UNLOCKED 0x00000001u
+#define SAVE_MAGIC_V1              0x4D485331u /* "MHS1" */
+#define SAVE_MAGIC                 0x4D485332u /* "MHS2" */
+#define SAVE_FLAG_BOSS_UNLOCKED    0x00000001u
+#define SAVE_FLAG_CHARLIE_UNLOCKED 0x00000002u
+#define SAVE_FLAG_BERRY_UNLOCKED   0x00000004u
 
 typedef struct {
     int16_t  x, y;          /* Logical 427x240 Wii Remote IR cursor */
@@ -213,6 +246,21 @@ typedef struct {
 } BonusTarget;
 
 typedef struct {
+    uint8_t  active;
+    uint8_t  kind;          /* HeistKind */
+    uint8_t  state;         /* 0=active/moving, 1=hit flash, 2=falling/cleared */
+    int16_t  x, y;
+    int16_t  w, h;
+    float    fx, fy;
+    float    vx, vy;
+    float    gravity;
+    uint16_t age;
+    uint16_t life;
+    uint8_t  dir;           /* 0=right, 1=left */
+    uint8_t  anim;
+} HeistTarget;
+
+typedef struct {
     int16_t  x, y;          /* Top-left of giant 44x56 Alpha 'Squatch */
     int8_t   vx;
     uint8_t  dir;
@@ -284,6 +332,17 @@ typedef struct {
     uint16_t  blitz_timer;      /* Counts down from BLITZ_FRAMES to 0 */
     uint8_t   blitz_last_sec;
 
+    /* Storyline cutscenes & Bonus Stages (Charlie's Bar / Huckleberry Clay Shoot) */
+    uint8_t   story_id;            /* StoryId */
+    uint8_t   story_guard;         /* Brief input lock so stray fire won't skip card */
+    uint8_t   bonus_stage_id;      /* 0=Charlie's Bar Beer Heist, 1=Huckleberry Clay Shoot */
+    uint16_t  bonus_timer;         /* Counts down from BONUS_STAGE_FRAMES to 0 */
+    uint8_t   bonus_last_sec;
+    uint16_t  bonus_saved;         /* Beers saved / clays hit */
+    uint16_t  bonus_missed;        /* Beers stolen / clays dropped */
+    uint16_t  bonus_spawn_cd;
+    uint8_t   bonus_just_unlocked; /* 1 when a bonus stage unlocked for Location Select */
+
     /* Summit Ridge Boss Finale */
     Boss      boss;
     Snowball  snowballs[MAX_SNOWBALLS];
@@ -312,17 +371,18 @@ typedef struct {
     /* Pending audio cues (consumed by platform / synth) */
     uint8_t   pending_sfx[4];
     uint8_t   pending_sfx_count;
-    uint8_t   music_track;      /* 0=ambient/off, 1=title theme, 2=boss tension */
+    uint8_t   music_track;      /* 0=ambient/off, 1=title theme, 2=boss tension, 3=Charlie's Bar rag */
 
     /* Title strolling Sasquatch */
     int16_t   title_sq_x;
     uint8_t   title_sq_dir;
     uint8_t   title_sq_pause;
 
-    /* Hit / Decoy entities, Bonus targets, FX */
+    /* Hit / Decoy entities, Bonus targets, Bonus Stage targets, FX */
     Entity      ents[MAX_ENTITIES];
     BonusTarget bonuses[MAX_BONUSES];
     uint16_t    bonus_cd;
+    HeistTarget heist[MAX_HEIST];
     Particle    parts[MAX_PARTICLES];
     ScorePopup  popups[MAX_POPUPS];
     TapRipple   ripples[MAX_RIPPLES];
@@ -344,6 +404,8 @@ extern const Rect BTN_TITLE_LOC_2P;
 extern const Rect BTN_TITLE_MUTE;
 
 extern const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS];
+extern const Rect BTN_LOC_CHARLIE;
+extern const Rect BTN_LOC_BERRY;
 extern const Rect BTN_LOC_SUMMIT;
 extern const Rect BTN_LOC_BACK;
 

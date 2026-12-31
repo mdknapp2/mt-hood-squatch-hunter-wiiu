@@ -16,13 +16,15 @@ const Rect BTN_TITLE_LOC_2P = {  44, 195, 247, 21 };
 const Rect BTN_TITLE_MUTE   = { 298, 195,  85, 21 };
 
 const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS] = {
-    {  26,  48, 180, 58 }, /* Trillium Lake */
-    { 221,  48, 180, 58 }, /* Timberline Lodge */
-    {  26, 112, 180, 58 }, /* Ramona Falls */
-    { 221, 112, 180, 58 }, /* Lost Lake Camp */
+    {  26,  46, 180, 50 }, /* Trillium Lake */
+    { 221,  46, 180, 50 }, /* Timberline Lodge */
+    {  26, 101, 180, 50 }, /* Ramona Falls */
+    { 221, 101, 180, 50 }, /* Lost Lake Camp */
 };
-const Rect BTN_LOC_SUMMIT = {  26, 176, 270, 32 };
-const Rect BTN_LOC_BACK   = { 304, 176,  97, 32 };
+const Rect BTN_LOC_CHARLIE = {  26, 156, 180, 28 };
+const Rect BTN_LOC_BERRY   = { 221, 156, 180, 28 };
+const Rect BTN_LOC_SUMMIT  = {  26, 190, 270, 30 };
+const Rect BTN_LOC_BACK    = { 304, 190,  97, 30 };
 
 const Rect BTN_HUD_AMMO    = {   6, 196,  92, 40 };
 const Rect BTN_HUD_AMMO_2P = {   4, 195, 128, 42 };
@@ -194,6 +196,7 @@ static void spawn_burst(Game *g, int16_t x, int16_t y, uint32_t c1, uint32_t c2,
 static void update_high_score(Game *g, int pid) {
     /* Only record solo high scores so 2P double firepower doesn't skew 1P records */
     if (g->num_players != 1 || pid != 0) return;
+    if (g->mode == MODE_BONUS_CHARLIE || g->mode == MODE_BONUS_BERRY) return;
     uint32_t *hi;
     if (g->mode == MODE_BLITZ) {
         hi = &g->save.hi_blitz;
@@ -250,9 +253,68 @@ static void enter_title(Game *g) {
     memset(g->ents, 0, sizeof(g->ents));
     memset(g->snowballs, 0, sizeof(g->snowballs));
     memset(g->bonuses, 0, sizeof(g->bonuses));
+    memset(g->heist, 0, sizeof(g->heist));
     g->bonus_cd = 0;
+    g->bonus_just_unlocked = 0;
     memset(g->popups, 0, sizeof(g->popups));
     memset(g->ripples, 0, sizeof(g->ripples));
+}
+
+static void enter_story(Game *g, StoryId sid) {
+    g->story_id = (uint8_t)sid;
+    g->story_guard = 12;
+    g->state = ST_STORY;
+    g->state_timer = 480; /* Auto-advance after 8 seconds if player doesn't tap */
+    g->sky_warn = 0;
+    g->hurt_flash = 0;
+    memset(g->ents, 0, sizeof(g->ents));
+    memset(g->snowballs, 0, sizeof(g->snowballs));
+    memset(g->bonuses, 0, sizeof(g->bonuses));
+    memset(g->heist, 0, sizeof(g->heist));
+    memset(g->ripples, 0, sizeof(g->ripples));
+    memset(g->popups, 0, sizeof(g->popups));
+
+    if (sid == STORY_CHARLIES || sid == STORY_BERRY) {
+        g->music_track = 3;
+    } else if (sid == STORY_SUMMIT) {
+        g->music_track = 2;
+    } else if (sid == STORY_INTRO || sid == STORY_ENDING) {
+        g->music_track = 1;
+    } else {
+        g->music_track = 0;
+    }
+    push_sfx(g, SFX_BLIP);
+}
+
+static void enter_bonus_stage(Game *g, uint8_t stage_id) {
+    int i;
+    g->bonus_stage_id = stage_id;
+    g->cur_loc = (stage_id == 0) ? LOC_CHARLIES : LOC_RAMONA;
+    g->loc_changed = 1;
+    g->bonus_timer = BONUS_STAGE_FRAMES;
+    g->bonus_last_sec = 20;
+    g->bonus_saved = 0;
+    g->bonus_missed = 0;
+    g->bonus_spawn_cd = 18;
+    g->bonus_just_unlocked = 0;
+    g->sky_warn = 0;
+    g->hurt_flash = 0;
+    g->music_track = 3;
+    for (i = 0; i < 2; i++) {
+        g->p[i].ammo = MAG_SIZE;
+        g->p[i].reload_timer = 0;
+        g->p[i].empty_flash = 0;
+    }
+    memset(g->ents, 0, sizeof(g->ents));
+    memset(g->snowballs, 0, sizeof(g->snowballs));
+    memset(g->bonuses, 0, sizeof(g->bonuses));
+    memset(g->heist, 0, sizeof(g->heist));
+    memset(g->parts, 0, sizeof(g->parts));
+    memset(g->popups, 0, sizeof(g->popups));
+    memset(g->ripples, 0, sizeof(g->ripples));
+
+    g->state = ST_BONUS_PLAY;
+    push_sfx(g, SFX_CLEAR);
 }
 
 static void enter_boss_finale(Game *g) {
@@ -276,6 +338,7 @@ static void enter_boss_finale(Game *g) {
     memset(g->ents, 0, sizeof(g->ents));
     memset(g->snowballs, 0, sizeof(g->snowballs));
     memset(g->bonuses, 0, sizeof(g->bonuses));
+    memset(g->heist, 0, sizeof(g->heist));
     g->bonus_cd = 150;
     memset(g->parts, 0, sizeof(g->parts));
     memset(g->popups, 0, sizeof(g->popups));
@@ -306,7 +369,7 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
     g->two_squatch = (g->num_players == 2 || g->mode == MODE_TOUR_2SQ || g->mode == MODE_BLITZ) ? 1 : 0;
     g->cur_loc = (loc < NUM_TOUR_LOCATIONS) ? loc : LOC_TRILLIUM;
     g->loc_changed = 1;
-    g->round_num = 1;
+    g->round_num = (loc < NUM_TOUR_LOCATIONS) ? (uint8_t)(loc + 1) : 1;
     reset_players(g);
     g->hurt_flash = 0;
     g->paused = 0;
@@ -315,8 +378,11 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
     g->blitz_timer = BLITZ_FRAMES;
     g->blitz_last_sec = 60;
     g->player_hp = PLAYER_MAX_HP;
+    g->bonus_just_unlocked = 0;
+    g->boss_just_unlocked = 0;
     memset(g->snowballs, 0, sizeof(g->snowballs));
     memset(g->bonuses, 0, sizeof(g->bonuses));
+    memset(g->heist, 0, sizeof(g->heist));
     g->bonus_cd = 120;
     memset(g->parts, 0, sizeof(g->parts));
     memset(g->popups, 0, sizeof(g->popups));
@@ -324,6 +390,12 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
 
     if (g->mode == MODE_BOSS) {
         enter_boss_finale(g);
+    } else if (g->mode == MODE_BONUS_CHARLIE) {
+        enter_bonus_stage(g, 0);
+    } else if (g->mode == MODE_BONUS_BERRY) {
+        enter_bonus_stage(g, 1);
+    } else if ((g->mode == MODE_TOUR_1SQ || g->mode == MODE_TOUR_2SQ) && loc == LOC_TRILLIUM) {
+        enter_story(g, STORY_INTRO);
     } else {
         g->state = ST_ROUND_INIT;
         g->state_timer = 0;
@@ -337,6 +409,7 @@ static int16_t ground_y_for_loc(LocationId loc) {
         case LOC_RAMONA:     return 148;
         case LOC_LOSTLAKE:   return 148;
         case LOC_SUMMIT:     return 148;
+        case LOC_CHARLIES:   return 144;
         default:             return 148;
     }
 }
@@ -1093,6 +1166,312 @@ static void update_boss(Game *g) {
 }
 
 /* ============================================================================
+ * Bonus Stage Logic: Charlie's Bar Beer Heist & Huckleberry Clay Shoot
+ * ============================================================================ */
+
+static void spawn_heist(Game *g) {
+    int i, slot = -1;
+    int active_bartender = 0;
+    uint32_t r = rng_next(g);
+
+    for (i = 0; i < MAX_HEIST; i++) {
+        if (!g->heist[i].active) {
+            if (slot < 0) slot = i;
+        } else if (g->heist[i].kind == HT_BARTENDER) {
+            active_bartender = 1;
+        }
+    }
+    if (slot < 0) return;
+
+    HeistTarget *h = &g->heist[slot];
+    memset(h, 0, sizeof(*h));
+    h->active = 1;
+    h->state = 0;
+
+    if (g->bonus_stage_id == 0) {
+        /* Charlie's Bar Beer Heist (Govt. Camp) */
+        uint32_t roll = r % 100u;
+        int16_t bar_y = 112;
+        if (roll < 16u && !active_bartender) {
+            h->kind = HT_BARTENDER;
+            h->w = 24; h->h = 34;
+            h->dir = (uint8_t)(r & 1u);
+            h->fx = (float)rng_range(g, 80, FB_W - 104);
+            h->fy = (float)(bar_y + 38);
+            h->vx = 0.0f;
+            h->vy = -1.8f;
+            h->life = 135;
+        } else if (roll < 30u) {
+            h->kind = HT_PRETZEL;
+            h->w = 18; h->h = 18;
+            h->dir = (uint8_t)(r & 1u);
+            h->fx = h->dir ? (float)rng_range(g, 300, 380) : (float)rng_range(g, 36, 110);
+            h->fy = (float)(bar_y + 24);
+            h->vx = (h->dir ? -1.0f : 1.0f) * (1.8f + (float)(r % 6u) * 0.15f);
+            h->vy = -3.7f;
+            h->gravity = 0.062f;
+            h->life = 220;
+        } else if (roll < 48u) {
+            h->kind = HT_BEER_GOLD;
+            h->w = 28; h->h = 38;
+            h->dir = (uint8_t)(r & 1u);
+            h->fx = h->dir ? (float)FB_W - 4.0f : -24.0f;
+            h->fy = (float)bar_y;
+            h->vx = h->dir ? -2.35f : 2.35f;
+            h->vy = 0.0f;
+            h->life = 260;
+        } else {
+            h->kind = HT_BEER_SQUATCH;
+            h->w = 28; h->h = 38;
+            h->dir = (uint8_t)(r & 1u);
+            h->fx = h->dir ? (float)FB_W - 4.0f : -24.0f;
+            h->fy = (float)(bar_y + (int)(r % 8u));
+            h->vx = h->dir ? -(1.45f + (float)(r % 5u) * 0.15f) : (1.45f + (float)(r % 5u) * 0.15f);
+            h->vy = 0.0f;
+            h->life = 320;
+        }
+    } else {
+        /* Huckleberry Clay Shoot */
+        uint32_t roll = r % 100u;
+        h->dir = (uint8_t)(r & 1u);
+        h->kind = (roll < 28u) ? HT_CLAY_PIE : HT_CLAY_BERRY;
+        h->w = (h->kind == HT_CLAY_PIE) ? 22 : 18;
+        h->h = 12;
+        h->fx = h->dir ? (float)rng_range(g, 290, 385) : (float)rng_range(g, 28, 125);
+        h->fy = 158.0f;
+        float spd = (h->kind == HT_CLAY_PIE) ? 2.8f : 1.9f;
+        h->vx = (h->dir ? -spd : spd) + ((float)((int)(r % 5u) - 2) * 0.18f);
+        h->vy = (h->kind == HT_CLAY_PIE) ? -4.1f : -3.7f;
+        h->gravity = 0.052f;
+        h->life = 240;
+    }
+
+    h->x = (int16_t)h->fx;
+    h->y = (int16_t)h->fy;
+    h->age = 0;
+}
+
+static void handle_bonus_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad) {
+    PlayerState *pl = &g->p[pid];
+    int is_2p = (g->num_players == 2);
+    int i, hit_idx = -1, hit_bartender = 0;
+    int bp = pad + 4;
+
+    if (pl->reload_timer > 0) {
+        push_sfx(g, SFX_EMPTY);
+        return;
+    }
+    if (pl->ammo == 0) {
+        pl->empty_flash = 48;
+        push_sfx(g, SFX_EMPTY);
+        spawn_ripple(g, tx, ty, 0, (uint8_t)pid);
+        return;
+    }
+
+    pl->ammo--;
+    g->muzzle_flash = 3;
+    push_sfx(g, SFX_SHOT);
+    add_rumble(g, pid, 5);
+
+    /* Priority: airborne bonus targets first! */
+    if (try_hit_bonus(g, pid, tx, ty, pad)) return;
+
+    for (i = 0; i < MAX_HEIST; i++) {
+        HeistTarget *h = &g->heist[i];
+        if (!h->active || h->state != 0) continue;
+        if (tx >= h->x - bp && tx <= h->x + h->w + bp &&
+            ty >= h->y - bp && ty <= h->y + h->h + bp) {
+            hit_idx = i;
+            hit_bartender = (h->kind == HT_BARTENDER);
+            if (!hit_bartender) break; /* Prefer thieves over Charlie if overlapping */
+        }
+    }
+
+    if (hit_idx >= 0) {
+        HeistTarget *h = &g->heist[hit_idx];
+        char buf[16];
+        spawn_ripple(g, tx, ty, 1, (uint8_t)pid);
+        h->state = 1;
+        h->age = 0;
+
+        if (hit_bartender) {
+            pl->streak = 0;
+            if (pl->score >= 500) pl->score -= 500;
+            else pl->score = 0;
+            push_sfx(g, SFX_DECOY);
+            add_rumble(g, pid, 14);
+            spawn_burst(g, tx, ty, 0xFF5A5AFFu, 0xFFFFFFFFu, 14);
+            if (is_2p) snprintf(buf, sizeof(buf), "P%d CHARLIE!", pid + 1);
+            else snprintf(buf, sizeof(buf), "CHARLIE! -500");
+            spawn_popup(g, (int16_t)(h->x - 8), (int16_t)(h->y - 8), buf, 0xFF6B6BFFu);
+        } else {
+            uint32_t base = 1000u;
+            uint8_t sfx = SFX_BONUS;
+            uint32_t bc1 = 0xFFF2A8FFu, bc2 = 0xFFFFFFFFu;
+            if (h->kind == HT_BEER_GOLD) {
+                base = 2500u; sfx = SFX_GOLDEN; bc1 = 0xFFE048FFu; bc2 = 0xFFFFFFFFu;
+            } else if (h->kind == HT_PRETZEL) {
+                base = 1500u; sfx = SFX_BONUS; bc1 = 0xE89C42FFu; bc2 = 0xFFE088FFu;
+            } else if (h->kind == HT_CLAY_BERRY) {
+                base = 800u; sfx = SFX_HIT; bc1 = 0x8A58E8FFu; bc2 = 0xFFE066FFu;
+            } else if (h->kind == HT_CLAY_PIE) {
+                base = 2000u; sfx = SFX_GOLDEN; bc1 = 0xFFE048FFu; bc2 = 0xC868FFFFu;
+            }
+
+            pl->streak++;
+            if (pl->streak > pl->max_streak) pl->max_streak = pl->streak;
+            pl->hits++;
+            g->bonus_saved++;
+            uint8_t mult = game_streak_mult(pl->streak);
+            uint32_t pts = base * mult;
+            pl->score += pts;
+            update_high_score(g, pid);
+
+            push_sfx(g, sfx);
+            add_rumble(g, pid, (uint8_t)(sfx == SFX_GOLDEN ? 13 : 9));
+            spawn_burst(g, tx, ty, bc1, bc2, 16);
+
+            if (is_2p) snprintf(buf, sizeof(buf), "P%d +%u!", pid + 1, (unsigned)pts);
+            else if (h->kind == HT_BEER_SQUATCH || h->kind == HT_BEER_GOLD)
+                snprintf(buf, sizeof(buf), "SAVED +%u", (unsigned)pts);
+            else
+                snprintf(buf, sizeof(buf), "+%u!", (unsigned)pts);
+            uint32_t col = is_2p ? (pid == 0 ? COL_P1_POPUP : COL_P2_POPUP) : bc1;
+            spawn_popup(g, (int16_t)(h->x - 6), (int16_t)(h->y - 8), buf, col);
+        }
+    } else {
+        spawn_ripple(g, tx, ty, 0, (uint8_t)pid);
+        spawn_burst(g, tx, ty, 0xE8C888FFu, 0xFFFFFFFFu, 7);
+        pl->streak = 0;
+    }
+
+    if (pl->ammo == 0) {
+        pl->empty_flash = 70;
+    }
+}
+
+static void update_bonus_stage(Game *g) {
+    int i, active_cnt = 0;
+
+    if (g->bonus_timer > 0) {
+        g->bonus_timer--;
+        uint8_t sec = (uint8_t)((g->bonus_timer + 59u) / 60u);
+        if (sec != g->bonus_last_sec) {
+            g->bonus_last_sec = sec;
+            if (sec > 0 && sec <= 5) push_sfx(g, SFX_TIMER_TICK);
+        }
+    }
+
+    if (g->bonus_timer == 0) {
+        /* Finish Bonus Stage & unlock permanently on SD save! */
+        uint32_t flag = (g->bonus_stage_id == 0) ? SAVE_FLAG_CHARLIE_UNLOCKED : SAVE_FLAG_BERRY_UNLOCKED;
+        if ((g->save.flags & flag) == 0) {
+            g->save.flags |= flag;
+            g->save_dirty = 1;
+            g->bonus_just_unlocked = 1;
+        }
+        int perfect = (g->bonus_stage_id == 0)
+                      ? (g->bonus_missed == 0 && g->bonus_saved > 0)
+                      : (g->bonus_saved >= 12);
+        if (perfect) {
+            if (g->num_players == 2) {
+                g->p[0].score += 2500u;
+                g->p[1].score += 2500u;
+            } else {
+                g->p[0].score += 5000u;
+                update_high_score(g, 0);
+            }
+            push_sfx(g, SFX_PERFECT);
+        } else {
+            push_sfx(g, SFX_CLEAR);
+        }
+        memset(g->heist, 0, sizeof(g->heist));
+        memset(g->bonuses, 0, sizeof(g->bonuses));
+        g->state = ST_BONUS_END;
+        g->state_timer = 190;
+        return;
+    }
+
+    for (i = 0; i < MAX_HEIST; i++) {
+        HeistTarget *h = &g->heist[i];
+        if (!h->active) continue;
+        h->anim++;
+        h->age++;
+
+        if (h->state == 1) {
+            if (h->age >= 12) {
+                h->state = 2;
+                h->age = 0;
+            }
+            active_cnt++;
+            continue;
+        }
+        if (h->state == 2) {
+            h->y += 4;
+            if (h->y > HUD_Y + 24) h->active = 0;
+            continue;
+        }
+
+        if (h->kind == HT_BARTENDER) {
+            /* Pops up behind Charlie's bar, waves, ducks back down */
+            if (h->age < 24) {
+                if (h->fy > 112.0f) h->fy -= 1.8f;
+            } else if (h->age > h->life - 24) {
+                h->fy += 2.0f;
+            }
+            h->y = (int16_t)h->fy;
+            if (h->age >= h->life) h->active = 0;
+        } else {
+            h->fx += h->vx;
+            h->fy += h->vy;
+            h->vy += h->gravity;
+            h->x = (int16_t)h->fx;
+            h->y = (int16_t)h->fy;
+
+            if (h->kind == HT_BEER_SQUATCH || h->kind == HT_BEER_GOLD) {
+                if (h->x < -h->w - 10 || h->x > FB_W + 10) {
+                    g->bonus_missed++;
+                    g->sky_warn = 1;
+                    push_sfx(g, SFX_LAUGH);
+                    h->active = 0;
+                }
+            } else if (h->kind == HT_PRETZEL) {
+                if (h->y > HUD_Y + 12 || h->x < -30 || h->x > FB_W + 30) {
+                    h->active = 0;
+                }
+            } else {
+                if (h->y > HUD_Y + 12 || h->x < -36 || h->x > FB_W + 36) {
+                    g->bonus_missed++;
+                    h->active = 0;
+                }
+            }
+        }
+        if (h->active) active_cnt++;
+    }
+
+    if (g->sky_warn > 0 && (g->frame % 18u) == 0u) {
+        g->sky_warn = 0;
+    }
+
+    if (g->bonus_spawn_cd > 0) {
+        g->bonus_spawn_cd--;
+    } else {
+        int cap = (g->bonus_stage_id == 0) ? 3 : 4;
+        if (active_cnt < cap) {
+            spawn_heist(g);
+            if (g->bonus_stage_id == 1 && active_cnt + 1 < cap && (rng_next(g) & 1u)) {
+                spawn_heist(g); /* Launch double clays! */
+            }
+        }
+        g->bonus_spawn_cd = (g->bonus_stage_id == 0)
+                            ? (uint16_t)rng_range(g, 36, 62)
+                            : (uint16_t)rng_range(g, 42, 70);
+    }
+
+    update_bonuses(g);
+}
+
+/* ============================================================================
  * Initialization & Per-Frame Step
  * ============================================================================ */
 
@@ -1382,7 +1761,7 @@ void game_step(Game *g, const InputFrame *in) {
             g->p[1].aim_y = in->wii[1].y;
 
             /* Allow switching P1 to GamePad mid-game by tapping the 2P Dashboard button */
-            int in_drc_dash = (g->state != ST_TITLE && g->state != ST_LOC_SELECT);
+            int in_drc_dash = (g->state != ST_TITLE && g->state != ST_LOC_SELECT && g->state != ST_STORY);
             if (in_drc_dash && in->pressed && pt_in_rect(in->x, in->y, BTN_DRC_SWITCH_P1)) {
                 g->p2_prefer_gamepad = 1;
                 g->p[0].touch_debounce = 8;
@@ -1443,7 +1822,7 @@ void game_step(Game *g, const InputFrame *in) {
     } else if (g->num_players == 2 && act[1].fire) {
         menu_fire = 1; menu_x = act[1].x; menu_y = act[1].y; menu_owner = 1;
     } else if (g->num_players == 2 && g->p2_setup == P2_SETUP_DUAL_WIIMOTE &&
-               (g->state == ST_TITLE || g->state == ST_LOC_SELECT) &&
+               (g->state == ST_TITLE || g->state == ST_LOC_SELECT || g->state == ST_STORY) &&
                in->pressed && g->p[0].touch_debounce == 0) {
         menu_fire = 1; menu_x = in->x; menu_y = in->y; menu_owner = 0;
         g->p[0].touch_debounce = 5;
@@ -1573,6 +1952,8 @@ void game_step(Game *g, const InputFrame *in) {
                     for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
                         if (pt_in_rect(hx, hy, BTN_LOC_CARD[i])) g->hover_btn = (uint8_t)i;
                     }
+                    if (pt_in_rect(hx, hy, BTN_LOC_CHARLIE)) g->hover_btn = 6;
+                    if (pt_in_rect(hx, hy, BTN_LOC_BERRY)) g->hover_btn = 7;
                     if (pt_in_rect(hx, hy, BTN_LOC_SUMMIT)) g->hover_btn = 4;
                     if (pt_in_rect(hx, hy, BTN_LOC_BACK)) g->hover_btn = 5;
                 }
@@ -1586,6 +1967,26 @@ void game_step(Game *g, const InputFrame *in) {
                         return;
                     }
                 }
+                if (pt_in_rect(menu_x, menu_y, BTN_LOC_CHARLIE)) {
+                    if (g->save.flags & SAVE_FLAG_CHARLIE_UNLOCKED) {
+                        push_sfx(g, SFX_BLIP);
+                        start_game(g, LOC_CHARLIES, MODE_BONUS_CHARLIE);
+                        return;
+                    } else {
+                        push_sfx(g, SFX_EMPTY);
+                        spawn_popup(g, 52, 148, "CLEAR R2!", 0xFFE066FFu);
+                    }
+                }
+                if (pt_in_rect(menu_x, menu_y, BTN_LOC_BERRY)) {
+                    if (g->save.flags & SAVE_FLAG_BERRY_UNLOCKED) {
+                        push_sfx(g, SFX_BLIP);
+                        start_game(g, LOC_RAMONA, MODE_BONUS_BERRY);
+                        return;
+                    } else {
+                        push_sfx(g, SFX_EMPTY);
+                        spawn_popup(g, 250, 148, "CLEAR R3!", 0xFFE066FFu);
+                    }
+                }
                 if (pt_in_rect(menu_x, menu_y, BTN_LOC_SUMMIT)) {
                     if (g->save.flags & SAVE_FLAG_BOSS_UNLOCKED) {
                         push_sfx(g, SFX_BLIP);
@@ -1593,12 +1994,63 @@ void game_step(Game *g, const InputFrame *in) {
                         return;
                     } else {
                         push_sfx(g, SFX_EMPTY);
-                        spawn_popup(g, 130, 170, "BEAT TOUR!", 0xFFE066FFu);
+                        spawn_popup(g, 130, 182, "BEAT TOUR!", 0xFFE066FFu);
                     }
                 }
                 if (pt_in_rect(menu_x, menu_y, BTN_LOC_BACK)) {
                     push_sfx(g, SFX_BLIP);
                     enter_title(g);
+                }
+            }
+            break;
+
+        case ST_STORY:
+            if (g->story_guard > 0) g->story_guard--;
+            if (g->state_timer > 0) g->state_timer--;
+            if (g->state_timer == 0 || (g->story_guard == 0 && (menu_fire || any_pause))) {
+                push_sfx(g, SFX_BLIP);
+                switch ((StoryId)g->story_id) {
+                    case STORY_INTRO:
+                        g->cur_loc = LOC_TRILLIUM;
+                        g->loc_changed = 1;
+                        g->music_track = 0;
+                        g->state = ST_ROUND_INIT;
+                        g->state_timer = 0;
+                        break;
+                    case STORY_TIMBERLINE:
+                        g->cur_loc = LOC_TIMBERLINE;
+                        g->loc_changed = 1;
+                        g->music_track = 0;
+                        g->state = ST_ROUND_INIT;
+                        g->state_timer = 0;
+                        break;
+                    case STORY_CHARLIES:
+                        enter_bonus_stage(g, 0);
+                        break;
+                    case STORY_RAMONA:
+                        g->cur_loc = LOC_RAMONA;
+                        g->loc_changed = 1;
+                        g->music_track = 0;
+                        g->state = ST_ROUND_INIT;
+                        g->state_timer = 0;
+                        break;
+                    case STORY_BERRY:
+                        enter_bonus_stage(g, 1);
+                        break;
+                    case STORY_LOSTLAKE:
+                        g->cur_loc = LOC_LOSTLAKE;
+                        g->loc_changed = 1;
+                        g->music_track = 0;
+                        g->state = ST_ROUND_INIT;
+                        g->state_timer = 0;
+                        break;
+                    case STORY_SUMMIT:
+                        enter_boss_finale(g);
+                        break;
+                    case STORY_ENDING:
+                    default:
+                        enter_title(g);
+                        break;
                 }
             }
             break;
@@ -1729,19 +2181,76 @@ void game_step(Game *g, const InputFrame *in) {
                     if ((g->round_num % 5) == 4) {
                         g->round_num++;
                         if (g->round_num > 99) g->round_num = 99;
-                        enter_boss_finale(g);
+                        enter_story(g, STORY_SUMMIT);
                     } else {
+                        LocationId prev = g->cur_loc;
                         g->round_num++;
                         if (g->round_num > 99) g->round_num = 99;
-                        g->cur_loc = (LocationId)((g->cur_loc + 1) % NUM_TOUR_LOCATIONS);
-                        g->loc_changed = 1;
-                        g->state = ST_ROUND_INIT;
-                        g->state_timer = 0;
+                        if (prev == LOC_TRILLIUM) {
+                            enter_story(g, STORY_TIMBERLINE);
+                        } else if (prev == LOC_TIMBERLINE) {
+                            enter_story(g, STORY_CHARLIES);
+                        } else if (prev == LOC_RAMONA) {
+                            enter_story(g, STORY_BERRY);
+                        } else {
+                            g->cur_loc = (LocationId)((g->cur_loc + 1) % NUM_TOUR_LOCATIONS);
+                            g->loc_changed = 1;
+                            g->state = ST_ROUND_INIT;
+                            g->state_timer = 0;
+                        }
                     }
                 } else {
                     g->state = ST_GAMEOVER;
                     g->state_timer = 190;
                     g->popup_y = 126;
+                }
+            }
+            break;
+
+        case ST_BONUS_PLAY: {
+            if (any_pause) {
+                g->paused = 1;
+                push_sfx(g, SFX_BLIP);
+                break;
+            }
+            int first = (int)(g->frame & 1u);
+            int p_count = g->num_players;
+            for (int step = 0; step < p_count; step++) {
+                int pid = (p_count == 2) ? (first ^ step) : 0;
+                PlayerAct *a = &act[pid];
+                if (a->reload) start_reload(g, pid);
+                if (a->fire) {
+                    if (pt_in_rect(a->x, a->y, BTN_HUD_PAUSE)) {
+                        g->paused = 1;
+                        push_sfx(g, SFX_BLIP);
+                        break;
+                    }
+                    if (pt_in_rect(a->x, a->y, BTN_HUD_MUTE)) {
+                        g->muted ^= 1;
+                        push_sfx(g, SFX_BLIP);
+                        continue;
+                    }
+                    if (pid == 0 && pt_in_rect(a->x, a->y, (p_count == 2) ? BTN_HUD_AMMO_2P : BTN_HUD_AMMO)) {
+                        start_reload(g, 0);
+                        continue;
+                    }
+                    handle_bonus_shot(g, pid, a->x, a->y, a->pad);
+                }
+            }
+            if (g->paused) break;
+            update_bonus_stage(g);
+            break;
+        }
+
+        case ST_BONUS_END:
+            if (g->state_timer > 0) g->state_timer--;
+            if (g->state_timer == 0 || (g->state_timer < 120 && (menu_fire || any_pause))) {
+                if (g->mode == MODE_BONUS_CHARLIE || g->mode == MODE_BONUS_BERRY) {
+                    enter_title(g);
+                } else if (g->bonus_stage_id == 0) {
+                    enter_story(g, STORY_RAMONA);
+                } else {
+                    enter_story(g, STORY_LOSTLAKE);
                 }
             }
             break;
@@ -1796,12 +2305,7 @@ void game_step(Game *g, const InputFrame *in) {
                 if (g->mode == MODE_BOSS) {
                     enter_title(g);
                 } else {
-                    g->round_num++;
-                    if (g->round_num > 99) g->round_num = 99;
-                    g->cur_loc = LOC_TRILLIUM;
-                    g->loc_changed = 1;
-                    g->state = ST_ROUND_INIT;
-                    g->state_timer = 0;
+                    enter_story(g, STORY_ENDING);
                 }
             }
             break;
