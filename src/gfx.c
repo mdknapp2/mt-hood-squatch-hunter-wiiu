@@ -1,0 +1,1402 @@
+#include "gfx.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Pre-rendered caches for all 4 locations + title backdrop (tiny: ~400 KB each, 2 MB total on Wii U 2 GB RAM) */
+static uint32_t bg_cache[NUM_LOCATIONS][FB_W * FB_H];
+static uint32_t fg_layer[NUM_LOCATIONS][FB_W * FB_H]; /* alpha > 0 = opaque foreground cover */
+static uint32_t title_bg[FB_W * FB_H];
+static uint32_t tv_standby_bg[FB_W * FB_H];
+static uint8_t  gfx_ready = 0;
+
+/* ============================================================================
+ * Pixel Primitives
+ * ============================================================================ */
+
+static inline uint32_t lerp_rgb(uint32_t c0, uint32_t c1, float t) {
+    if (t <= 0.0f) return c0;
+    if (t >= 1.0f) return c1;
+    int r0 = (int)((c0 >> 24) & 0xFF), g0 = (int)((c0 >> 16) & 0xFF), b0 = (int)((c0 >> 8) & 0xFF);
+    int r1 = (int)((c1 >> 24) & 0xFF), g1 = (int)((c1 >> 16) & 0xFF), b1 = (int)((c1 >> 8) & 0xFF);
+    uint8_t r = (uint8_t)(r0 + (r1 - r0) * t);
+    uint8_t g = (uint8_t)(g0 + (g1 - g0) * t);
+    uint8_t b = (uint8_t)(b0 + (b1 - b0) * t);
+    return pack_rgba(r, g, b, 255);
+}
+
+static inline uint32_t blend_alpha(uint32_t dst, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    int dr = (int)((dst >> 24) & 0xFF), dg = (int)((dst >> 16) & 0xFF), db = (int)((dst >> 8) & 0xFF);
+    uint8_t or_ = (uint8_t)((r * a + dr * (255 - a)) / 255);
+    uint8_t og_ = (uint8_t)((g * a + dg * (255 - a)) / 255);
+    uint8_t ob_ = (uint8_t)((b * a + db * (255 - a)) / 255);
+    return pack_rgba(or_, og_, ob_, 255);
+}
+
+static inline void put_px(uint32_t *fb, int x, int y, uint32_t c) {
+    if ((unsigned)x < FB_W && (unsigned)y < FB_H) {
+        fb[y * FB_W + x] = c;
+    }
+}
+
+static inline void put_px_blend(uint32_t *fb, int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if ((unsigned)x < FB_W && (unsigned)y < FB_H) {
+        uint32_t *p = &fb[y * FB_W + x];
+        *p = blend_alpha(*p, r, g, b, a);
+    }
+}
+
+static void fill_rect(uint32_t *fb, int x, int y, int w, int h, uint32_t c) {
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = (x + w) > FB_W ? FB_W : (x + w);
+    int y1 = (y + h) > FB_H ? FB_H : (y + h);
+    int iy, ix;
+    for (iy = y0; iy < y1; iy++) {
+        uint32_t *row = &fb[iy * FB_W];
+        for (ix = x0; ix < x1; ix++) row[ix] = c;
+    }
+}
+
+static void fill_rect_blend(uint32_t *fb, int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = (x + w) > FB_W ? FB_W : (x + w);
+    int y1 = (y + h) > FB_H ? FB_H : (y + h);
+    int iy, ix;
+    for (iy = y0; iy < y1; iy++) {
+        uint32_t *row = &fb[iy * FB_W];
+        for (ix = x0; ix < x1; ix++) row[ix] = blend_alpha(row[ix], r, g, b, a);
+    }
+}
+
+static void draw_rect_outline(uint32_t *fb, int x, int y, int w, int h, uint32_t c) {
+    fill_rect(fb, x, y, w, 1, c);
+    fill_rect(fb, x, y + h - 1, w, 1, c);
+    fill_rect(fb, x, y, 1, h, c);
+    fill_rect(fb, x + w - 1, y, 1, h, c);
+}
+
+static void draw_circle_outline(uint32_t *fb, int cx, int cy, int r, uint32_t c) {
+    int x = r, y = 0, err = 1 - x;
+    while (x >= y) {
+        put_px(fb, cx + x, cy + y, c);
+        put_px(fb, cx + y, cy + x, c);
+        put_px(fb, cx - y, cy + x, c);
+        put_px(fb, cx - x, cy + y, c);
+        put_px(fb, cx - x, cy - y, c);
+        put_px(fb, cx - y, cy - x, c);
+        put_px(fb, cx + y, cy - x, c);
+        put_px(fb, cx + x, cy - y, c);
+        y++;
+        if (err < 0) err += 2 * y + 1;
+        else { x--; err += 2 * (y - x + 1); }
+    }
+}
+
+static uint32_t hash2(int x, int y) {
+    uint32_t n = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+    n = (n ^ (n >> 13)) * 1274126177u;
+    return n ^ (n >> 16);
+}
+
+/* ============================================================================
+ * Crisp 5x7 Bitmap Font
+ * ============================================================================ */
+
+static const uint8_t *glyph_5x7(char ch) {
+    static const uint8_t G_SPACE[7] = {0,0,0,0,0,0,0};
+    static const uint8_t G_0[7] = {0x0E,0x13,0x15,0x15,0x19,0x11,0x0E};
+    static const uint8_t G_1[7] = {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E};
+    static const uint8_t G_2[7] = {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F};
+    static const uint8_t G_3[7] = {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E};
+    static const uint8_t G_4[7] = {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02};
+    static const uint8_t G_5[7] = {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E};
+    static const uint8_t G_6[7] = {0x0E,0x10,0x1E,0x11,0x11,0x11,0x0E};
+    static const uint8_t G_7[7] = {0x1F,0x01,0x02,0x04,0x08,0x08,0x08};
+    static const uint8_t G_8[7] = {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E};
+    static const uint8_t G_9[7] = {0x0E,0x11,0x11,0x0F,0x01,0x01,0x0E};
+    static const uint8_t G_A[7] = {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11};
+    static const uint8_t G_B[7] = {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E};
+    static const uint8_t G_C[7] = {0x0F,0x10,0x10,0x10,0x10,0x10,0x0F};
+    static const uint8_t G_D[7] = {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E};
+    static const uint8_t G_E[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F};
+    static const uint8_t G_F[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10};
+    static const uint8_t G_G[7] = {0x0F,0x10,0x10,0x17,0x11,0x11,0x0E};
+    static const uint8_t G_H[7] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11};
+    static const uint8_t G_I[7] = {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E};
+    static const uint8_t G_J[7] = {0x07,0x02,0x02,0x02,0x12,0x12,0x0C};
+    static const uint8_t G_K[7] = {0x11,0x12,0x14,0x18,0x14,0x12,0x11};
+    static const uint8_t G_L[7] = {0x10,0x10,0x10,0x10,0x10,0x10,0x1F};
+    static const uint8_t G_M[7] = {0x11,0x1B,0x15,0x15,0x11,0x11,0x11};
+    static const uint8_t G_N[7] = {0x11,0x19,0x15,0x13,0x11,0x11,0x11};
+    static const uint8_t G_O[7] = {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E};
+    static const uint8_t G_P[7] = {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10};
+    static const uint8_t G_Q[7] = {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D};
+    static const uint8_t G_R[7] = {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11};
+    static const uint8_t G_S[7] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E};
+    static const uint8_t G_T[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04};
+    static const uint8_t G_U[7] = {0x11,0x11,0x11,0x11,0x11,0x11,0x0E};
+    static const uint8_t G_V[7] = {0x11,0x11,0x11,0x11,0x11,0x0A,0x04};
+    static const uint8_t G_W[7] = {0x11,0x11,0x11,0x15,0x15,0x1B,0x11};
+    static const uint8_t G_X[7] = {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11};
+    static const uint8_t G_Y[7] = {0x11,0x11,0x0A,0x04,0x04,0x04,0x04};
+    static const uint8_t G_Z[7] = {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F};
+    static const uint8_t G_APO[7]  = {0x04,0x04,0x08,0x00,0x00,0x00,0x00};
+    static const uint8_t G_DOT[7]  = {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C};
+    static const uint8_t G_COL[7]  = {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00};
+    static const uint8_t G_DASH[7] = {0x00,0x00,0x00,0x1F,0x00,0x00,0x00};
+    static const uint8_t G_PLUS[7] = {0x00,0x04,0x04,0x1F,0x04,0x04,0x00};
+    static const uint8_t G_EXCL[7] = {0x04,0x04,0x04,0x04,0x04,0x00,0x04};
+    static const uint8_t G_SLSH[7] = {0x01,0x02,0x02,0x04,0x08,0x08,0x10};
+    static const uint8_t G_EQ[7]   = {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00};
+
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    switch (ch) {
+        case '0': return G_0; case '1': return G_1; case '2': return G_2; case '3': return G_3;
+        case '4': return G_4; case '5': return G_5; case '6': return G_6; case '7': return G_7;
+        case '8': return G_8; case '9': return G_9;
+        case 'A': return G_A; case 'B': return G_B; case 'C': return G_C; case 'D': return G_D;
+        case 'E': return G_E; case 'F': return G_F; case 'G': return G_G; case 'H': return G_H;
+        case 'I': return G_I; case 'J': return G_J; case 'K': return G_K; case 'L': return G_L;
+        case 'M': return G_M; case 'N': return G_N; case 'O': return G_O; case 'P': return G_P;
+        case 'Q': return G_Q; case 'R': return G_R; case 'S': return G_S; case 'T': return G_T;
+        case 'U': return G_U; case 'V': return G_V; case 'W': return G_W; case 'X': return G_X;
+        case 'Y': return G_Y; case 'Z': return G_Z;
+        case '\'': return G_APO; case '.': return G_DOT; case ':': return G_COL;
+        case '-': return G_DASH; case '+': return G_PLUS; case '!': return G_EXCL;
+        case '/': return G_SLSH; case '=': return G_EQ;
+        default: return G_SPACE;
+    }
+}
+
+static int text_width(const char *s, int scale) {
+    int n = (int)strlen(s);
+    if (n <= 0) return 0;
+    return n * 6 * scale - scale;
+}
+
+static void draw_text(uint32_t *fb, int x, int y, const char *s, uint32_t col, int scale, uint32_t shadow) {
+    int cx = x;
+    const char *p;
+    if (shadow) {
+        for (p = s; *p; p++) {
+            const uint8_t *g = glyph_5x7(*p);
+            int ry, rx;
+            for (ry = 0; ry < 7; ry++) {
+                for (rx = 0; rx < 5; rx++) {
+                    if (g[ry] & (1 << (4 - rx))) {
+                        fill_rect(fb, cx + rx * scale + 1, y + ry * scale + 1, scale, scale, shadow);
+                    }
+                }
+            }
+            cx += 6 * scale;
+        }
+    }
+    cx = x;
+    for (p = s; *p; p++) {
+        const uint8_t *g = glyph_5x7(*p);
+        int ry, rx;
+        for (ry = 0; ry < 7; ry++) {
+            for (rx = 0; rx < 5; rx++) {
+                if (g[ry] & (1 << (4 - rx))) {
+                    fill_rect(fb, cx + rx * scale, y + ry * scale, scale, scale, col);
+                }
+            }
+        }
+        cx += 6 * scale;
+    }
+}
+
+static void draw_text_center(uint32_t *fb, int cx, int y, const char *s, uint32_t col, int scale, uint32_t shadow) {
+    draw_text(fb, cx - text_width(s, scale) / 2, y, s, col, scale, shadow);
+}
+
+/* ============================================================================
+ * 16-bit Scenic Drawing Helpers
+ * ============================================================================ */
+
+static void draw_sky_grad(uint32_t *fb, int y0, int y1, uint32_t c_top, uint32_t c_bot) {
+    int y;
+    int h = y1 - y0;
+    if (h <= 0) return;
+    for (y = y0; y < y1; y++) {
+        uint32_t c = lerp_rgb(c_top, c_bot, (float)(y - y0) / (float)h);
+        fill_rect(fb, 0, y, FB_W, 1, c);
+    }
+}
+
+static void draw_cloud(uint32_t *fb, int cx, int cy, int w, uint32_t c_top, uint32_t c_mid, uint32_t c_bot) {
+    int dx, dy;
+    for (dx = -w; dx <= w; dx++) {
+        float t = (float)(dx + w) / (float)(2 * w);
+        int h = (int)(4.0f + 7.0f * sinf(t * 3.14159f) + 2.5f * sinf(t * 9.42f));
+        for (dy = 0; dy < h; dy++) {
+            int y = cy - dy;
+            uint32_t c = (dy < 2) ? c_bot : ((dy < h - 2) ? c_mid : c_top);
+            put_px(fb, cx + dx, y, c);
+        }
+    }
+}
+
+static void draw_mt_hood_16bit(uint32_t *fb, int cx, int peak_y, int base_y, int wl, int wr,
+                               uint32_t snow_lit, uint32_t snow_shd, uint32_t rock_lit, uint32_t rock_shd) {
+    int y;
+    int h = base_y - peak_y;
+    if (h <= 0) return;
+    for (y = peak_y; y < base_y; y++) {
+        float t = (float)(y - peak_y) / (float)h;
+        float lx_f = (float)wl * powf(t, 1.05f);
+        float rx_f = (float)wr * powf(t, 1.02f);
+        /* Iconic Illumination Rock shoulder on west flank + Steel Cliff bump */
+        if (t > 0.28f && t < 0.56f) lx_f += 8.0f * sinf((t - 0.28f) / 0.28f * 3.14159f);
+        if (t > 0.44f && t < 0.72f) rx_f += 5.0f * sinf((t - 0.44f) / 0.28f * 3.14159f);
+        int lx = cx - (int)lx_f;
+        int rx = cx + (int)rx_f;
+        int ridge_x = cx - (int)(t * 16.0f) + (int)(sinf(t * 9.0f) * 3.0f);
+        int x;
+        for (x = lx; x <= rx; x++) {
+            float nx = (float)(x - cx) / (float)(wl > 0 ? wl : 1);
+            /* Organic jagged alpine snowline that depends on both x and y! */
+            float snow_lim = 0.60f + 0.14f * sinf((float)x * 0.11f) + 0.08f * cosf((float)x * 0.27f + (float)y * 0.09f);
+            float ridge_noise = sinf((float)(x - ridge_x) * 0.28f + t * 5.2f) * 0.5f +
+                                cosf((float)x * 0.19f - (float)y * 0.14f) * 0.5f;
+            uint32_t hval = hash2(x, y);
+            float dither = ((float)(hval & 15) / 15.0f) * 0.04f;
+            if (x < ridge_x) {
+                /* Shaded west glacial flank */
+                float w_snow = snow_lim - 0.05f + 0.06f * ridge_noise;
+                if (t + dither < w_snow) {
+                    if (t < 0.26f || ridge_noise > 0.30f) {
+                        put_px(fb, x, y, lerp_rgb(snow_shd, snow_lit, 0.32f));
+                    } else {
+                        put_px(fb, x, y, lerp_rgb(snow_shd, rock_shd, (ridge_noise < -0.35f) ? 0.35f : 0.08f));
+                    }
+                } else {
+                    put_px(fb, x, y, (ridge_noise > 0.15f) ? lerp_rgb(rock_shd, snow_shd, 0.22f) : rock_shd);
+                }
+            } else {
+                /* Sunlit south/east snowy face with natural rocky chutes */
+                float chute = sinf((nx * 14.0f) - t * 6.5f) * cosf(nx * 6.0f + t * 3.0f);
+                if (t + dither < snow_lim) {
+                    if (t > 0.24f && chute > 0.58f) {
+                        put_px(fb, x, y, lerp_rgb(snow_shd, rock_lit, 0.45f));
+                    } else if (t > 0.42f && chute > 0.38f) {
+                        put_px(fb, x, y, snow_shd);
+                    } else {
+                        put_px(fb, x, y, (hval & 15) == 0 ? snow_shd : snow_lit);
+                    }
+                } else {
+                    if (chute < -0.35f && t < snow_lim + 0.16f) {
+                        put_px(fb, x, y, snow_shd); /* Snow fingers extending down gullies! */
+                    } else {
+                        put_px(fb, x, y, (chute > 0.12f) ? rock_lit : lerp_rgb(rock_lit, rock_shd, 0.48f));
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void draw_pine_16bit(uint32_t *fb, int cx, int top_y, int bot_y, int half_w,
+                            uint32_t c_dark, uint32_t c_mid, uint32_t c_hi, uint32_t c_snow) {
+    int h = bot_y - top_y;
+    int y;
+    if (h <= 2) return;
+    int trunk_w = half_w / 6;
+    if (trunk_w < 1) trunk_w = 1;
+    fill_rect(fb, cx - trunk_w, bot_y - h / 8, trunk_w * 2 + 1, h / 8 + 2, pack_rgba(62, 40, 26, 255));
+    int tier_h = h / 7;
+    if (tier_h < 5) tier_h = 5;
+    for (y = top_y; y < bot_y; y++) {
+        float t = (float)(y - top_y) / (float)h;
+        int ty = (y - top_y) % tier_h;
+        float bough = 0.58f + 0.48f * ((float)ty / (float)tier_h);
+        int w = (int)(half_w * (0.12f + 0.88f * t) * bough);
+        if (w < 1) w = 1;
+        int x;
+        for (x = cx - w; x <= cx + w; x++) {
+            uint32_t c;
+            if (c_snow && ty <= 1 && x > cx - w / 3) {
+                c = c_snow;
+            } else if (x > cx + w - 3) {
+                c = c_hi;
+            } else if (x < cx - w / 3) {
+                c = c_dark;
+            } else {
+                c = ((hash2(x, y) & 3) == 0) ? c_dark : c_mid;
+            }
+            put_px(fb, x, y, c);
+        }
+    }
+}
+
+static void draw_fg_bushes(uint32_t *fg, int base_y, uint32_t c_dark, uint32_t c_mid, uint32_t c_hi, uint32_t c_tip) {
+    int x, y;
+    for (x = 0; x < FB_W; x++) {
+        float wave = 7.0f * fabsf(sinf((float)x * 0.095f)) + 4.0f * fabsf(sinf((float)x * 0.23f));
+        int top = base_y - (int)wave;
+        for (y = top; y < HUD_Y; y++) {
+            if (y < 0) continue;
+            int dy = y - top;
+            uint32_t hv = hash2(x, y);
+            uint32_t c;
+            if (dy == 0) c = c_tip;
+            else if (dy < 4) c = (hv & 3) == 0 ? c_tip : c_hi;
+            else if (dy < 12) c = (hv & 3) == 0 ? c_dark : c_mid;
+            else c = (hv & 5) == 0 ? c_mid : c_dark;
+            put_px(fg, x, y, c);
+        }
+    }
+}
+
+static void draw_fg_boulder(uint32_t *fg, int cx, int base_y, int rx, int ry,
+                            uint32_t c_dark, uint32_t c_mid, uint32_t c_hi) {
+    int x, y;
+    for (y = base_y - ry; y < base_y + ry / 3 && y < HUD_Y; y++) {
+        float ny = (float)(y - base_y + ry * 0.2f) / (float)ry;
+        if (ny * ny >= 1.0f) continue;
+        int hw = (int)(rx * sqrtf(1.0f - ny * ny));
+        for (x = cx - hw; x <= cx + hw; x++) {
+            if (x < 0 || x >= FB_W) continue;
+            float nx = (float)(x - cx) / (float)(rx > 0 ? rx : 1);
+            uint32_t c = (ny < -0.35f && nx > -0.25f) ? c_hi : (nx < -0.15f ? c_dark : c_mid);
+            if ((hash2(x, y) & 7) == 0) c = lerp_rgb(c, c_dark, 0.25f);
+            put_px(fg, x, y, c);
+        }
+    }
+}
+
+/* ============================================================================
+ * Build the 4 Signature Mt. Hood 16-bit Widescreen Locations + Title/TV
+ * ============================================================================ */
+
+static void build_trillium(uint32_t *bg, uint32_t *fg) {
+    int x, y;
+    /* Dawn Mist alpenglow sky */
+    draw_sky_grad(bg, 0, 118, pack_rgba(58, 96, 168, 255), pack_rgba(244, 174, 134, 255));
+    draw_cloud(bg, 72, 34, 34, pack_rgba(255, 244, 232, 255), pack_rgba(248, 198, 172, 255), pack_rgba(196, 146, 152, 255));
+    draw_cloud(bg, 346, 28, 42, pack_rgba(255, 244, 232, 255), pack_rgba(248, 198, 172, 255), pack_rgba(196, 146, 152, 255));
+    draw_cloud(bg, 148, 48, 24, pack_rgba(255, 236, 224, 255), pack_rgba(236, 178, 160, 255), pack_rgba(186, 136, 146, 255));
+
+    /* Distant blue Cascade foothills */
+    for (x = 0; x < FB_W; x++) {
+        int hy = 104 - (int)(10.0f * sinf(x * 0.014f) + 5.0f * cosf(x * 0.033f));
+        fill_rect(bg, x, hy, 1, 116 - hy, pack_rgba(62, 82, 122, 255));
+    }
+
+    /* Iconic Mt. Hood centered with dawn alpenglow snow */
+    draw_mt_hood_16bit(bg, 214, 16, 114, 108, 116,
+                       pack_rgba(255, 242, 232, 255), pack_rgba(138, 156, 202, 255),
+                       pack_rgba(142, 108, 112, 255), pack_rgba(68, 66, 94, 255));
+
+    /* Midground pine shoreline */
+    for (x = 4; x < FB_W; x += 14) {
+        int h = 24 + (int)(hash2(x, 3) % 14);
+        draw_pine_16bit(bg, x, 118 - h, 120, 10,
+                        pack_rgba(18, 52, 34, 255), pack_rgba(32, 82, 50, 255), pack_rgba(58, 118, 68, 255), 0);
+    }
+
+    /* Shimmering Trillium Lake surface with upside-down Mt. Hood reflection! */
+    for (y = 118; y < 176; y++) {
+        float t = (float)(y - 118) / 56.0f;
+        uint32_t wcol = lerp_rgb(pack_rgba(74, 112, 168, 255), pack_rgba(24, 52, 98, 255), t);
+        for (x = 0; x < FB_W; x++) {
+            uint32_t c = wcol;
+            int ry = 114 - (y - 118) * 14 / 10;
+            if (ry >= 16 && ry < 114) {
+                /* Rippled mirror sample */
+                int rx = x + (int)(2.5f * sinf((float)y * 0.65f));
+                if ((unsigned)rx < FB_W) {
+                    c = lerp_rgb(bg[ry * FB_W + rx], wcol, 0.42f + 0.25f * t);
+                }
+            }
+            if ((y % 4) == 0 && ((x + y * 3) % 29) < 8) c = lerp_rgb(c, pack_rgba(255, 224, 198, 255), 0.35f);
+            put_px(bg, x, y, c);
+        }
+    }
+
+    /* Towering framing Douglas firs left & right */
+    draw_pine_16bit(bg, 14, 34, 168, 24, pack_rgba(14, 42, 28, 255), pack_rgba(26, 72, 42, 255), pack_rgba(52, 108, 62, 255), 0);
+    draw_pine_16bit(bg, 412, 38, 168, 24, pack_rgba(14, 42, 28, 255), pack_rgba(26, 72, 42, 255), pack_rgba(52, 108, 62, 255), 0);
+
+    /* Weathered wooden fishing dock on left bank */
+    for (x = 0; x < 96; x++) {
+        uint32_t plank = (x % 8 == 0) ? pack_rgba(74, 48, 30, 255) : pack_rgba(148, 104, 68, 255);
+        fill_rect(bg, x, 148, 1, 7, plank);
+        put_px(bg, x, 148, pack_rgba(216, 174, 128, 255));
+        put_px(bg, x, 155, pack_rgba(62, 40, 24, 255));
+    }
+    for (x = 12; x <= 84; x += 36) {
+        fill_rect(bg, x, 138, 8, 38, pack_rgba(88, 58, 36, 255));
+        fill_rect(bg, x + 2, 138, 4, 38, pack_rgba(134, 92, 58, 255));
+        fill_rect(bg, x, 138, 8, 2, pack_rgba(202, 160, 114, 255));
+    }
+
+    /* Foreground lush shoreline bushes + cattails (true peek-a-boo cover!) */
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    draw_fg_bushes(fg, 168, pack_rgba(16, 52, 28, 255), pack_rgba(32, 92, 44, 255),
+                   pack_rgba(68, 142, 62, 255), pack_rgba(128, 188, 84, 255));
+    /* Cattails on right foreground */
+    for (x = 326; x <= 394; x += 17) {
+        fill_rect(fg, x, 138, 2, 34, pack_rgba(44, 98, 46, 255));
+        fill_rect(fg, x - 1, 140, 4, 11, pack_rgba(102, 58, 32, 255));
+        put_px(fg, x, 141, pack_rgba(154, 96, 56, 255));
+    }
+}
+
+static void build_timberline(uint32_t *bg, uint32_t *fg) {
+    int x, y;
+    /* Crisp high-altitude alpine blue sky all the way down behind pines (zero black band!) */
+    draw_sky_grad(bg, 0, HUD_Y, pack_rgba(42, 108, 206, 255), pack_rgba(162, 216, 252, 255));
+    draw_cloud(bg, 60, 32, 30, pack_rgba(255, 255, 255, 255), pack_rgba(224, 238, 252, 255), pack_rgba(170, 202, 234, 255));
+    draw_cloud(bg, 146, 52, 22, pack_rgba(255, 255, 255, 255), pack_rgba(224, 238, 252, 255), pack_rgba(170, 202, 234, 255));
+
+    /* FULL UNOBSTRUCTED snowy Mt. Hood sweeping seamlessly down behind Timberline pines! */
+    draw_mt_hood_16bit(bg, 286, 12, 152, 156, 160,
+                       pack_rgba(255, 255, 255, 255), pack_rgba(158, 198, 236, 255),
+                       pack_rgba(128, 134, 156, 255), pack_rgba(72, 86, 116, 255));
+
+    /* Soft distant alpine snow ridge behind pine trunks */
+    for (x = 0; x < FB_W; x++) {
+        int hy = 152 - (int)(5.0f * sinf(x * 0.018f));
+        fill_rect(bg, x, hy, 1, HUD_Y - hy, pack_rgba(196, 220, 244, 255));
+    }
+
+    /* Soft rolling snow-dusted alpine treeline spanning right of lodge (ZERO white cutout box!) */
+    for (x = 172; x < FB_W; x += 15) {
+        int h = 34 + (int)(hash2(x, 11) % 18);
+        draw_pine_16bit(bg, x, 174 - h, 178, 12,
+                        pack_rgba(18, 52, 38, 255), pack_rgba(34, 88, 58, 255),
+                        pack_rgba(62, 128, 82, 255), pack_rgba(232, 246, 255, 255));
+    }
+    /* Larger layered evergreens framing far right & far left */
+    draw_pine_16bit(bg, 16, 92, 178, 22, pack_rgba(14, 44, 34, 255), pack_rgba(28, 78, 52, 255),
+                    pack_rgba(58, 118, 78, 255), pack_rgba(236, 248, 255, 255));
+    draw_pine_16bit(bg, 386, 102, 178, 20, pack_rgba(14, 44, 34, 255), pack_rgba(28, 78, 52, 255),
+                    pack_rgba(58, 118, 78, 255), pack_rgba(236, 248, 255, 255));
+    draw_pine_16bit(bg, 414, 86, 178, 24, pack_rgba(12, 38, 30, 255), pack_rgba(26, 72, 48, 255),
+                    pack_rgba(54, 112, 74, 255), pack_rgba(238, 248, 255, 255));
+
+    /* Historic TIMBERLINE LODGE nestled seamlessly on left-center (cols 28..184, flush on foreground ridge!) */
+    int lx = 28, lw = 156;
+    fill_rect(bg, lx + 64, 92, 28, 32, pack_rgba(88, 82, 80, 255));
+    for (y = 94; y < 122; y += 5) {
+        for (x = lx + 66; x < lx + 90; x += 8) {
+            fill_rect(bg, x + (((y / 5) & 1) ? 3 : 0), y, 5, 3, pack_rgba(126, 118, 114, 255));
+        }
+    }
+    for (y = 104; y < 136; y++) {
+        int dy = y - 104;
+        int hw = 14 + (dy * 42) / 32;
+        int cx = lx + 78;
+        uint32_t rc = ((dy % 4) == 0) ? pack_rgba(74, 42, 28, 255) : pack_rgba(118, 66, 38, 255);
+        fill_rect(bg, cx - hw, y, hw * 2, 1, rc);
+        fill_rect(bg, cx - hw, y, 3, 1, pack_rgba(238, 246, 255, 255));
+        fill_rect(bg, cx + hw - 3, y, 3, 1, pack_rgba(238, 246, 255, 255));
+    }
+    fill_rect(bg, lx, 126, lw, 10, pack_rgba(98, 54, 32, 255));
+    fill_rect(bg, lx - 2, 126, lw + 4, 3, pack_rgba(242, 250, 255, 255));
+    fill_rect(bg, lx + 2, 136, lw - 4, 42, pack_rgba(138, 82, 46, 255));
+    for (y = 138; y < 176; y += 5) {
+        fill_rect(bg, lx + 2, y, lw - 4, 1, pack_rgba(96, 54, 30, 255));
+    }
+    for (x = lx + 12; x <= lx + lw - 24; x += 20) {
+        if (x >= lx + 64 && x <= lx + 86) continue;
+        fill_rect(bg, x, 143, 12, 11, pack_rgba(62, 34, 20, 255));
+        fill_rect(bg, x + 1, 144, 10, 9, pack_rgba(255, 206, 88, 255));
+        fill_rect(bg, x + 5, 144, 2, 9, pack_rgba(62, 34, 20, 255));
+        fill_rect(bg, x + 1, 148, 10, 1, pack_rgba(62, 34, 20, 255));
+    }
+    for (x = lx + 64; x <= lx + 82; x += 14) {
+        fill_rect(bg, x, 141, 9, 9, pack_rgba(62, 34, 20, 255));
+        fill_rect(bg, x + 1, 142, 7, 7, pack_rgba(255, 214, 104, 255));
+    }
+    fill_rect(bg, lx + 64, 155, 28, 23, pack_rgba(78, 72, 70, 255));
+    fill_rect(bg, lx + 68, 158, 20, 20, pack_rgba(248, 198, 92, 255));
+    fill_rect(bg, lx + 77, 158, 2, 20, pack_rgba(78, 48, 26, 255));
+
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    draw_fg_bushes(fg, 170, pack_rgba(20, 56, 40, 255), pack_rgba(38, 96, 62, 255),
+                   pack_rgba(84, 144, 96, 255), pack_rgba(238, 248, 255, 255));
+    draw_fg_boulder(fg, 250, 170, 20, 12, pack_rgba(92, 108, 132, 255), pack_rgba(148, 170, 196, 255), pack_rgba(244, 250, 255, 255));
+}
+
+static void build_ramona(uint32_t *bg, uint32_t *fg) {
+    int x, y;
+    draw_sky_grad(bg, 0, 160, pack_rgba(18, 66, 64, 255), pack_rgba(38, 108, 88, 255));
+
+    /* Columnar basalt cliffs with natural moss patches & organic stepped top */
+    for (y = 8; y < 168; y++) {
+        int edge_w = (int)(10.0f * sinf((float)y * 0.08f));
+        for (x = 58 + edge_w; x < 369 - edge_w; x++) {
+            int col = x % 14;
+            uint32_t hv = hash2(x, y);
+            uint32_t c;
+            if (col == 0) c = pack_rgba(28, 34, 38, 255);
+            else if (col <= 2) c = pack_rgba(78, 88, 92, 255);
+            else c = pack_rgba(52, 58, 64, 255);
+            if (((hv & 15) < 4) || sinf((float)x * 0.09f + (float)y * 0.14f) > 0.52f) {
+                c = lerp_rgb(c, pack_rgba(44, 96, 48, 255), 0.55f); /* Lush Oregon moss! */
+            }
+            put_px(bg, x, y, c);
+        }
+    }
+
+    /* Iconic Stepped RAMONA FALLS organic fan cascade! */
+    for (y = 12; y < 156; y++) {
+        float t = (float)(y - 12) / 144.0f;
+        int ledge_y = (y - 12) % 24;
+        float flare = 24.0f + 96.0f * powf(t, 0.92f) + 7.0f * sinf(t * 18.8f);
+        int hw = (int)flare;
+        for (x = 214 - hw; x <= 214 + hw; x++) {
+            float nx = (float)(x - 214) / (float)(hw > 0 ? hw : 1);
+            float streak = sinf(nx * 28.0f + sinf((float)y * 0.11f) * 0.9f);
+            uint32_t hv = hash2(x, y >> 1);
+            uint32_t c;
+            if (fabsf(nx) > 0.93f) {
+                c = lerp_rgb(pack_rgba(68, 152, 198, 255), pack_rgba(52, 62, 68, 255), 0.4f);
+            } else if (ledge_y < 3 && (hv & 3) != 0) {
+                c = pack_rgba(242, 252, 255, 255); /* Foamy cascade crest */
+            } else if (streak > 0.35f) {
+                c = pack_rgba(218, 246, 255, 255);
+            } else if (streak > -0.15f) {
+                c = pack_rgba(128, 204, 232, 255);
+            } else {
+                c = pack_rgba(56, 138, 184, 255);
+            }
+            put_px(bg, x, y, c);
+        }
+    }
+
+    /* Misty creek pool at base of falls */
+    for (y = 154; y < 178; y++) {
+        float t = (float)(y - 154) / 24.0f;
+        uint32_t wc = lerp_rgb(pack_rgba(182, 236, 248, 255), pack_rgba(44, 114, 148, 255), t);
+        for (x = 64; x < 363; x++) {
+            uint32_t c = ((y < 158 && ((hash2(x >> 2, y) & 3) != 0)) || ((hash2(x >> 1, y) & 15) == 0))
+                         ? pack_rgba(238, 252, 255, 255) : wc;
+            put_px(bg, x, y, c);
+        }
+    }
+
+    /* Towering Douglas firs framing canyon (drawn AFTER cliffs to hide side edges organically!) */
+    draw_pine_16bit(bg, 18, 4, 178, 28, pack_rgba(10, 38, 26, 255), pack_rgba(22, 68, 42, 255), pack_rgba(48, 118, 62, 255), 0);
+    draw_pine_16bit(bg, 56, 16, 178, 26, pack_rgba(12, 42, 28, 255), pack_rgba(26, 78, 46, 255), pack_rgba(54, 126, 68, 255), 0);
+    draw_pine_16bit(bg, 370, 14, 178, 26, pack_rgba(12, 42, 28, 255), pack_rgba(26, 78, 46, 255), pack_rgba(54, 126, 68, 255), 0);
+    draw_pine_16bit(bg, 408, 2, 178, 28, pack_rgba(10, 38, 26, 255), pack_rgba(22, 68, 42, 255), pack_rgba(48, 118, 62, 255), 0);
+
+    /* Giant Pacific Northwest mossy ferns & boulders */
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    draw_fg_bushes(fg, 168, pack_rgba(14, 48, 26, 255), pack_rgba(28, 92, 42, 255),
+                   pack_rgba(62, 148, 58, 255), pack_rgba(122, 196, 82, 255));
+    draw_fg_boulder(fg, 96, 170, 24, 14, pack_rgba(44, 52, 54, 255), pack_rgba(78, 86, 88, 255), pack_rgba(88, 134, 68, 255));
+    draw_fg_boulder(fg, 330, 170, 24, 14, pack_rgba(44, 52, 54, 255), pack_rgba(78, 86, 88, 255), pack_rgba(88, 134, 68, 255));
+}
+
+static void build_lostlake(uint32_t *bg, uint32_t *fg) {
+    int x, y, i;
+    /* Starry deep twilight indigo sky with naturally scattered stars */
+    draw_sky_grad(bg, 0, 128, pack_rgba(10, 16, 48, 255), pack_rgba(36, 56, 118, 255));
+    for (i = 0; i < 38; i++) {
+        int sx = 8 + (int)(hash2(i, 71) % (FB_W - 16));
+        int sy = 6 + (int)(hash2(i, 113) % 72);
+        put_px(bg, sx, sy, pack_rgba(255, 250, 232, 255));
+        if ((i % 7) == 0) {
+            put_px(bg, sx + 1, sy, pack_rgba(196, 212, 255, 255));
+            put_px(bg, sx, sy + 1, pack_rgba(196, 212, 255, 255));
+        }
+    }
+    /* Glowing crescent moon */
+    for (y = -11; y <= 11; y++) {
+        for (x = -11; x <= 11; x++) {
+            int d1 = x * x + y * y;
+            int d2 = (x - 5) * (x - 5) + (y + 2) * (y + 2);
+            if (d1 <= 96 && d2 > 76) {
+                put_px(bg, 344 + x, 36 + y, pack_rgba(255, 246, 206, 255));
+            }
+        }
+    }
+
+    draw_mt_hood_16bit(bg, 214, 26, 124, 112, 118,
+                       pack_rgba(182, 208, 242, 255), pack_rgba(44, 66, 116, 255),
+                       pack_rgba(54, 68, 102, 255), pack_rgba(22, 32, 58, 255));
+
+    for (x = 4; x < FB_W; x += 14) {
+        int h = 24 + (int)(hash2(x, 23) % 14);
+        draw_pine_16bit(bg, x, 126 - h, 130, 10,
+                        pack_rgba(8, 18, 26, 255), pack_rgba(14, 34, 34, 255), pack_rgba(26, 56, 48, 255), 0);
+    }
+
+    for (y = 128; y < 148; y++) {
+        for (x = 0; x < FB_W; x++) {
+            uint32_t c = lerp_rgb(pack_rgba(20, 34, 78, 255), pack_rgba(10, 18, 42, 255), (float)(y - 128) / 20.0f);
+            if (x >= 186 && x <= 246 && (y % 3) == 0 && (int)(hash2(x >> 2, y) & 3) != 0) {
+                c = pack_rgba(204, 220, 246, 255);
+            }
+            put_px(bg, x, y, c);
+        }
+    }
+
+    for (y = 148; y < 180; y++) {
+        for (x = 0; x < FB_W; x++) {
+            float dx = (float)(x - 274) / 96.0f;
+            float dy = (float)(y - 160) / 30.0f;
+            float dist = sqrtf(dx * dx + dy * dy);
+            float dx2 = (float)(x - 116) / 68.0f;
+            float d2 = sqrtf(dx2 * dx2 + dy * dy);
+            uint32_t g = pack_rgba(26, 22, 24, 255);
+            if (dist < 1.0f) g = lerp_rgb(pack_rgba(164, 82, 34, 255), g, dist);
+            if (d2 < 1.0f) g = lerp_rgb(pack_rgba(148, 92, 36, 255), g, d2);
+            if ((hash2(x, y) & 7) == 0) g = lerp_rgb(g, pack_rgba(12, 10, 14, 255), 0.35f);
+            put_px(bg, x, y, g);
+        }
+    }
+
+    for (y = 122; y < 166; y++) {
+        int dy = y - 122;
+        int hw = 2 + (dy * 34) / 44;
+        int cx = 116;
+        for (x = cx - hw; x <= cx + hw; x++) {
+            uint32_t c;
+            if (x == cx - hw || x == cx + hw) c = pack_rgba(92, 42, 20, 255);
+            else if (dy > 16 && abs(x - cx) < (dy - 14) / 2) c = pack_rgba(92, 28, 16, 255);
+            else c = lerp_rgb(pack_rgba(255, 226, 114, 255), pack_rgba(218, 118, 42, 255), (float)abs(x - cx) / (float)(hw > 0 ? hw : 1));
+            put_px(bg, x, y, c);
+        }
+    }
+
+    for (x = 252; x <= 296; x += 7) {
+        fill_rect(bg, x, 158, 6, 6, pack_rgba(88, 82, 80, 255));
+        fill_rect(bg, x + 1, 159, 4, 3, pack_rgba(136, 126, 122, 255));
+    }
+    fill_rect(bg, 258, 156, 32, 4, pack_rgba(255, 198, 72, 255));
+
+    draw_pine_16bit(bg, 16, 48, 178, 22, pack_rgba(6, 14, 22, 255), pack_rgba(12, 28, 28, 255), pack_rgba(24, 52, 44, 255), 0);
+    draw_pine_16bit(bg, 410, 44, 178, 22, pack_rgba(6, 14, 22, 255), pack_rgba(12, 28, 28, 255), pack_rgba(24, 52, 44, 255), 0);
+
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    draw_fg_bushes(fg, 170, pack_rgba(8, 16, 18, 255), pack_rgba(16, 36, 26, 255),
+                   pack_rgba(32, 62, 38, 255), pack_rgba(56, 86, 48, 255));
+}
+
+static void build_title_bg(uint32_t *bg) {
+    int x, i;
+    draw_sky_grad(bg, 0, 156, pack_rgba(16, 26, 64, 255), pack_rgba(222, 128, 88, 255));
+    for (i = 0; i < 28; i++) {
+        int sx = 10 + (int)(hash2(i, 37) % (FB_W - 20));
+        int sy = 48 + (int)(hash2(i, 89) % 48);
+        put_px(bg, sx, sy, pack_rgba(255, 250, 232, 255));
+    }
+    draw_mt_hood_16bit(bg, 214, 56, 156, 134, 142,
+                       pack_rgba(255, 240, 224, 255), pack_rgba(104, 130, 184, 255),
+                       pack_rgba(122, 88, 96, 255), pack_rgba(52, 46, 74, 255));
+    for (x = 6; x < FB_W; x += 15) {
+        int h = 20 + (int)(hash2(x, 41) % 14);
+        draw_pine_16bit(bg, x, 160 - h, 164, 11,
+                        pack_rgba(14, 42, 28, 255), pack_rgba(24, 68, 42, 255), pack_rgba(44, 102, 58, 255), 0);
+    }
+    draw_pine_16bit(bg, 18, 94, 168, 22, pack_rgba(12, 34, 24, 255), pack_rgba(20, 58, 36, 255), pack_rgba(38, 90, 50, 255), 0);
+    draw_pine_16bit(bg, 408, 92, 168, 22, pack_rgba(12, 34, 24, 255), pack_rgba(20, 58, 36, 255), pack_rgba(38, 90, 50, 255), 0);
+    draw_sky_grad(bg, 156, FB_H, pack_rgba(16, 40, 28, 255), pack_rgba(8, 20, 16, 255));
+}
+
+static void build_tv_standby(uint32_t *bg) {
+    draw_sky_grad(bg, 0, FB_H, pack_rgba(8, 12, 22, 255), pack_rgba(16, 22, 36, 255));
+    draw_mt_hood_16bit(bg, 214, 46, 134, 96, 102,
+                       pack_rgba(116, 142, 178, 255), pack_rgba(34, 48, 76, 255),
+                       pack_rgba(44, 54, 74, 255), pack_rgba(20, 26, 42, 255));
+    draw_pine_16bit(bg, 96, 102, 138, 16, pack_rgba(14, 24, 34, 255), pack_rgba(20, 34, 46, 255), pack_rgba(30, 48, 62, 255), 0);
+    draw_pine_16bit(bg, 330, 102, 138, 16, pack_rgba(14, 24, 34, 255), pack_rgba(20, 34, 46, 255), pack_rgba(30, 48, 62, 255), 0);
+    draw_text_center(bg, 214, 150, "MT. HOOD 'SQUATCH HUNTER", pack_rgba(242, 198, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+    draw_text_center(bg, 214, 178, "PLAY ON WII U GAMEPAD", pack_rgba(226, 232, 244, 255), 1, 0);
+    draw_text_center(bg, 214, 194, "OR POINT A WII REMOTE AT THE TV", pack_rgba(140, 156, 184, 255), 1, 0);
+}
+
+void gfx_init(void) {
+    if (gfx_ready) return;
+    build_trillium(bg_cache[LOC_TRILLIUM], fg_layer[LOC_TRILLIUM]);
+    build_timberline(bg_cache[LOC_TIMBERLINE], fg_layer[LOC_TIMBERLINE]);
+    build_ramona(bg_cache[LOC_RAMONA], fg_layer[LOC_RAMONA]);
+    build_lostlake(bg_cache[LOC_LOSTLAKE], fg_layer[LOC_LOSTLAKE]);
+    build_title_bg(title_bg);
+    build_tv_standby(tv_standby_bg);
+    gfx_ready = 1;
+}
+
+int gfx_is_fg_solid(LocationId loc, int x, int y) {
+    if (!gfx_ready) gfx_init();
+    if ((unsigned)loc >= NUM_LOCATIONS) return 0;
+    if ((unsigned)x >= FB_W || (unsigned)y >= FB_H) return 0;
+    return (fg_layer[loc][y * FB_W + x] & 0xFFu) > 0;
+}
+
+/* ============================================================================
+ * 16-bit Multi-Color Sprite Drawers (28x38 logical px via 2x crisp pixel stamps)
+ * ============================================================================ */
+
+static void draw_grid_sprite(uint32_t *fb, int x, int y, const char *const *rows, int nrows, int ncols,
+                             int scale, int flip_h, const uint32_t pal[8]) {
+    int ry, rx;
+    for (ry = 0; ry < nrows; ry++) {
+        const char *row = rows[ry];
+        for (rx = 0; rx < ncols; rx++) {
+            int sx = flip_h ? (ncols - 1 - rx) : rx;
+            char ch = row[sx];
+            if (ch >= '1' && ch <= '7') {
+                fill_rect(fb, x + rx * scale, y + ry * scale, scale, scale, pal[ch - '0']);
+            }
+        }
+    }
+}
+
+static void draw_squatch_sprite(uint32_t *fb, int x, int y, uint8_t kind, uint8_t state,
+                                uint8_t anim, uint8_t flip_h, uint8_t flash_hit) {
+    static const char *const WALK1[19] = {
+        ".....1111.....",
+        "....122221....",
+        "...12233221...",
+        "...12111121...",
+        "...12141421...",
+        "...12444421...",
+        "...12244221...",
+        "..1122332211..",
+        ".122222222221.",
+        ".122122221221.",
+        "1221.1221.1221",
+        "1441.1221..141",
+        "111..1221..111",
+        "....122221....",
+        "...12211221...",
+        "..1221..1221..",
+        ".1221....1221.",
+        ".1221....1221.",
+        "11111....11111",
+    };
+    static const char *const WALK2[19] = {
+        ".....1111.....",
+        "....122221....",
+        "...12233221...",
+        "...12111121...",
+        "...12141421...",
+        "...12444421...",
+        "...12244221...",
+        "..1122332211..",
+        "..1222222221..",
+        "..1212222121..",
+        "...11222211...",
+        "...14222241...",
+        "...11122111...",
+        "....122221....",
+        "....121121....",
+        "....121121....",
+        "...12211221...",
+        "...12211221...",
+        "...111..111...",
+    };
+    static const char *const LOOK[19] = {
+        "....111111....",
+        "...12222221...",
+        "..122333221...",
+        "..121111121...",
+        "..121411421...",
+        "..124444421...",
+        "..122411421...",
+        ".11222222211..",
+        "1222122221221.",
+        "1221.1221.121.",
+        "1441.1221.141.",
+        "111..1221.111.",
+        "....122221....",
+        "...12211221...",
+        "...121..121...",
+        "...121..121...",
+        "...121..121...",
+        "..1221..1221..",
+        "..1111..1111..",
+    };
+    static const char *const HIT[19] = {
+        "111........111",
+        "141..1111..141",
+        "121.122221.121",
+        ".121214142121.",
+        ".121244442121.",
+        "..1224114221..",
+        "..1222222221..",
+        "...12233221...",
+        "...12222221...",
+        "...12222221...",
+        "...12222221...",
+        "...12222221...",
+        "..1222222221..",
+        "..1221111221..",
+        ".1221....1221.",
+        ".121......121.",
+        "1221......1221",
+        "1221......1221",
+        "1111......1111",
+    };
+    static const char *const LAUGH1[19] = {
+        "..........1111",
+        ".........14441",
+        "...1111..14221",
+        "..122221.1221.",
+        ".12233221121..",
+        ".1214142121...",
+        ".1244442221...",
+        ".124114221....",
+        ".112222211....",
+        "1222222221....",
+        "1211222221....",
+        "1411222221....",
+        "111.122221....",
+        "....122221....",
+        "....122221....",
+        "....122221....",
+        "....122221....",
+        "....122221....",
+        "....111111....",
+    };
+    static const char *const LAUGH2[19] = {
+        "........1111..",
+        ".......14441..",
+        "...111114221..",
+        "..122222221...",
+        ".122332221....",
+        ".121111221....",
+        ".124444221....",
+        ".124414221....",
+        ".112222211....",
+        "1222222221....",
+        "1211222221....",
+        "1411222221....",
+        "111.122221....",
+        "....122221....",
+        "....122221....",
+        "....122221....",
+        "....122221....",
+        "....122221....",
+        "....111111....",
+    };
+
+    uint32_t pal[8] = {0};
+    if (flash_hit) {
+        pal[1] = pal[2] = pal[3] = pal[4] = pack_rgba(255, 255, 255, 255);
+    } else if (kind == ENT_SILVERBACK) {
+        pal[1] = pack_rgba(32, 36, 46, 255);
+        pal[2] = pack_rgba(98, 108, 126, 255);
+        pal[3] = pack_rgba(164, 178, 200, 255);
+        pal[4] = pack_rgba(218, 206, 198, 255);
+    } else if (kind == ENT_GOLDEN) {
+        pal[1] = pack_rgba(104, 62, 12, 255);
+        pal[2] = pack_rgba(232, 174, 34, 255);
+        pal[3] = pack_rgba(255, 236, 114, 255);
+        pal[4] = pack_rgba(255, 250, 224, 255);
+    } else {
+        pal[1] = pack_rgba(44, 22, 12, 255);
+        pal[2] = pack_rgba(116, 64, 34, 255);
+        pal[3] = pack_rgba(154, 92, 52, 255);
+        pal[4] = pack_rgba(226, 182, 138, 255);
+    }
+
+    const char *const *art = WALK1;
+    if (state == SQ_LOOK) art = LOOK;
+    else if (state == SQ_HIT || state == SQ_FALL) art = HIT;
+    else if (state == 99) art = (anim & 8) ? LAUGH1 : LAUGH2;
+    else art = (anim & 8) ? WALK1 : WALK2;
+
+    draw_grid_sprite(fb, x, y, art, 19, 14, 2, flip_h, pal);
+}
+
+static void draw_decoy_sprite(uint32_t *fb, int x, int y, uint8_t kind, uint8_t anim, uint8_t flip_h) {
+    /* Friendly Oregon Hiker (green hat, bright yellow jacket, red backpack!) */
+    static const char *const HIKER[19] = {
+        "....111111....",
+        "...12222221...",
+        "..1111111111..",
+        "....133331....",
+        "....131311....",
+        "....133331....",
+        ".5514444441...",
+        "555144444411..",
+        "5551444444131.",
+        "555144444411..",
+        ".5514444441...",
+        "...16666661...",
+        "...16666661...",
+        "...16611661...",
+        "...161..161...",
+        "...161..161...",
+        "...161..161...",
+        "..1111..1111..",
+        "..1111..1111..",
+    };
+    /* Cute Mt. Hood Black Bear */
+    static const char *const BEAR[19] = {
+        "..111....111..",
+        ".122111111221.",
+        ".122222222221.",
+        "..1222222221..",
+        "..1213223121..",
+        "..1224444221..",
+        "..1224114221..",
+        "..1222222221..",
+        ".122222222221.",
+        "12222222222221",
+        "12222222222221",
+        "12212222221221",
+        "12212222221221",
+        ".11.122221.11.",
+        "....122221....",
+        "....121121....",
+        "...12211221...",
+        "...111..111...",
+        "..............",
+    };
+    uint32_t pal[8] = {0};
+    if (kind == ENT_HIKER) {
+        pal[1] = pack_rgba(24, 24, 28, 255);
+        pal[2] = pack_rgba(44, 134, 62, 255);  /* Oregon forest green hat */
+        pal[3] = pack_rgba(242, 198, 158, 255);
+        pal[4] = pack_rgba(246, 206, 52, 255); /* Bright hi-vis yellow jacket */
+        pal[5] = pack_rgba(218, 52, 48, 255);  /* Red backpack */
+        pal[6] = pack_rgba(52, 82, 128, 255);  /* Jeans */
+        (void)anim;
+        draw_grid_sprite(fb, x, y, HIKER, 19, 14, 2, flip_h, pal);
+    } else {
+        pal[1] = pack_rgba(14, 14, 18, 255);
+        pal[2] = pack_rgba(42, 42, 50, 255);
+        pal[3] = pack_rgba(248, 248, 248, 255);
+        pal[4] = pack_rgba(196, 154, 114, 255);
+        draw_grid_sprite(fb, x, y, BEAR, 19, 14, 2, flip_h, pal);
+    }
+}
+
+static void draw_ranger_popup(uint32_t *fb, int x, int y) {
+    static const char *const RANGER[16] = {
+        "....111111....",
+        "...12222221...",
+        "..1222222221..",
+        ".111111111111.",
+        "12222222222221",
+        "11111111111111",
+        "...13333331...",
+        "...13133131...",
+        "...13333331.11",
+        "...13111131131",
+        "...14444441131",
+        "..155444455131",
+        ".155555555551.",
+        ".155556655551.",
+        ".155555555551.",
+        ".155555555551.",
+    };
+    uint32_t pal[8] = {0};
+    pal[1] = pack_rgba(22, 22, 24, 255);
+    pal[2] = pack_rgba(196, 168, 116, 255); /* Campaign hat */
+    pal[3] = pack_rgba(242, 200, 156, 255);
+    pal[4] = pack_rgba(218, 48, 44, 255);   /* Red bandana */
+    pal[5] = pack_rgba(44, 96, 56, 255);    /* Ranger green uniform */
+    pal[6] = pack_rgba(248, 206, 62, 255);  /* Gold badge */
+    draw_grid_sprite(fb, x, y, RANGER, 16, 14, 2, 0, pal);
+}
+
+static void draw_crosshair(uint32_t *fb, int cx, int cy) {
+    uint32_t out = pack_rgba(18, 18, 22, 255);
+    uint32_t hi  = pack_rgba(255, 255, 255, 255);
+    uint32_t acc = pack_rgba(255, 84, 54, 255);
+    draw_circle_outline(fb, cx, cy, 8, out);
+    draw_circle_outline(fb, cx, cy, 7, hi);
+    fill_rect(fb, cx - 12, cy - 1, 7, 3, out);
+    fill_rect(fb, cx + 6, cy - 1, 7, 3, out);
+    fill_rect(fb, cx - 1, cy - 12, 3, 7, out);
+    fill_rect(fb, cx - 1, cy + 6, 3, 7, out);
+    fill_rect(fb, cx - 11, cy, 6, 1, acc);
+    fill_rect(fb, cx + 6, cy, 6, 1, acc);
+    fill_rect(fb, cx, cy - 11, 1, 6, acc);
+    fill_rect(fb, cx, cy + 6, 1, 6, acc);
+    fill_rect(fb, cx - 1, cy - 1, 3, 3, acc);
+    put_px(fb, cx, cy, hi);
+}
+
+static void draw_shell_icon(uint32_t *fb, int x, int y, int full, int scale) {
+    int w = 4 * scale;
+    int h = 9 * scale;
+    if (!full) {
+        fill_rect_blend(fb, x, y, w, h, 38, 44, 56, 180);
+        draw_rect_outline(fb, x, y, w, h, pack_rgba(78, 86, 102, 255));
+        return;
+    }
+    fill_rect(fb, x + scale / 2, y, w - scale, 2 * scale, pack_rgba(252, 224, 128, 255));
+    fill_rect(fb, x, y + 2 * scale, w, 5 * scale, pack_rgba(218, 62, 48, 255));
+    fill_rect(fb, x, y + 7 * scale, w, 2 * scale, pack_rgba(232, 184, 62, 255));
+    fill_rect(fb, x, y + 2 * scale, scale, 5 * scale, pack_rgba(255, 134, 114, 255));
+    draw_rect_outline(fb, x, y, w, h, pack_rgba(24, 18, 18, 255));
+}
+
+static void draw_button(uint32_t *fb, Rect r, const char *label, int hover, uint32_t fill, uint32_t border) {
+    uint32_t f = hover ? lerp_rgb(fill, pack_rgba(255, 255, 255, 255), 0.22f) : fill;
+    uint32_t b = hover ? pack_rgba(255, 240, 148, 255) : border;
+    fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
+    fill_rect(fb, r.x, r.y, r.w, r.h, f);
+    draw_rect_outline(fb, r.x, r.y, r.w, r.h, b);
+    draw_rect_outline(fb, r.x + 1, r.y + 1, r.w - 2, r.h - 2, pack_rgba(32, 20, 12, 255));
+    draw_text_center(fb, r.x + r.w / 2, r.y + (r.h - 7) / 2, label,
+                     pack_rgba(255, 248, 232, 255), 1, pack_rgba(16, 12, 8, 255));
+}
+
+/* ============================================================================
+ * Ambient Location FX
+ * ============================================================================ */
+
+static void draw_ambient_fx(const Game *g, uint32_t *fb) {
+    uint32_t f = g->frame;
+    int i;
+    if (g->cur_loc == LOC_LOSTLAKE) {
+        /* Crackling campfire flames */
+        for (i = 0; i < 5; i++) {
+            int fx = 260 + i * 7;
+            int fh = 7 + (int)((f + i * 11) % 7);
+            fill_rect(fb, fx, 156 - fh, 5, fh, pack_rgba(236, 98, 28, 255));
+            fill_rect(fb, fx + 1, 156 - fh + 2, 3, fh > 2 ? fh - 2 : 1, pack_rgba(255, 224, 92, 255));
+        }
+        /* Rising embers */
+        for (i = 0; i < 6; i++) {
+            int ey = 148 - (int)((f / 2 + i * 14) % 58);
+            int ex = 274 + (int)(12.0f * sinf((float)(f + i * 25) * 0.08f));
+            put_px(fb, ex, ey, pack_rgba(255, 198, 72, 255));
+        }
+    } else if (g->cur_loc == LOC_TIMBERLINE) {
+        /* Gentle alpine snow */
+        for (i = 0; i < 20; i++) {
+            int sx = (int)((hash2(i, 3) + f / 3 + i * 17) % FB_W);
+            int sy = (int)((hash2(i, 9) + f / 2 + i * 13) % HUD_Y);
+            fill_rect(fb, sx, sy, (i & 3) ? 1 : 2, (i & 3) ? 1 : 2, pack_rgba(255, 255, 255, 255));
+        }
+        /* Soft chimney smoke rising from Timberline Lodge */
+        for (i = 0; i < 5; i++) {
+            int cy = 88 - (int)((f / 3 + i * 12) % 42);
+            int cx = 104 + (42 - (88 - cy)) / 2;
+            fill_rect_blend(fb, cx, cy, 8, 5, 232, 240, 248, 120);
+        }
+    } else if (g->cur_loc == LOC_RAMONA) {
+        /* Cascading mist spray */
+        for (i = 0; i < 12; i++) {
+            int my = 152 - (int)((f + i * 7) % 18);
+            int mx = 142 + (i * 13) % 146;
+            fill_rect_blend(fb, mx, my, 6, 3, 232, 250, 255, 95);
+        }
+    } else if (g->cur_loc == LOC_TRILLIUM) {
+        /* Gentle morning mist wisps over Trillium Lake */
+        int mx = (int)((f / 3) % (FB_W + 60)) - 60;
+        fill_rect_blend(fb, mx, 122, 54, 4, 255, 240, 232, 65);
+        fill_rect_blend(fb, (mx + 220) % FB_W, 134, 42, 3, 255, 236, 224, 55);
+    }
+}
+
+/* ============================================================================
+ * Bottom Duck-Hunt Style HUD
+ * ============================================================================ */
+
+static const char *const LOC_NAME[NUM_LOCATIONS] = {
+    "TRILLIUM LAKE",
+    "TIMBERLINE LODGE",
+    "RAMONA FALLS",
+    "LOST LAKE CAMP",
+};
+
+static const char *const LOC_SUB[NUM_LOCATIONS] = {
+    "DAWN MIST",
+    "ALPINE SNOW",
+    "EMERALD FALLS",
+    "MOONLIT CAMP",
+};
+
+static void draw_hud(const Game *g, uint32_t *fb) {
+    int i;
+    char buf[32];
+    uint32_t hud_bg = pack_rgba(14, 18, 24, 255);
+    uint32_t gold = pack_rgba(236, 184, 72, 255);
+
+    /* Main bottom bar */
+    fill_rect(fb, 0, HUD_Y, FB_W, FB_H - HUD_Y, hud_bg);
+    fill_rect(fb, 0, HUD_Y, FB_W, 2, pack_rgba(46, 56, 70, 255));
+
+    /* Box 1: 6-Shell Magazine (tappable to reload!) */
+    fill_rect(fb, 6, 196, 92, 40, pack_rgba(20, 26, 36, 255));
+    draw_rect_outline(fb, 6, 196, 92, 40, gold);
+    if (g->reload_timer > 0) {
+        int pct = ((RELOAD_FRAMES - g->reload_timer) * 80) / RELOAD_FRAMES;
+        draw_text_center(fb, 52, 202, "RELOAD...", pack_rgba(255, 224, 92, 255), 1, 0);
+        fill_rect(fb, 12, 214, 80, 10, pack_rgba(38, 44, 56, 255));
+        fill_rect(fb, 12, 214, pct, 10, pack_rgba(104, 224, 112, 255));
+        draw_rect_outline(fb, 12, 214, 80, 10, pack_rgba(220, 232, 240, 255));
+    } else {
+        for (i = 0; i < MAG_SIZE; i++) {
+            draw_shell_icon(fb, 13 + i * 13, 200, (i < g->ammo), 2);
+        }
+        if (g->ammo == 0 || g->empty_flash > 0) {
+            uint32_t col = ((g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 224, 92, 255);
+            draw_text_center(fb, 52, 223, (g->input_mode == INPUT_WIIMOTE) ? "A: RELOAD!" : "ZL/ZR RLD!", col, 1, 0);
+        } else {
+            draw_text_center(fb, 52, 223, (g->input_mode == INPUT_WIIMOTE) ? "A: RELOAD" : "ZL/ZR RLD", pack_rgba(176, 190, 210, 255), 1, 0);
+        }
+    }
+
+    /* Box 2: Round / Location + 10-icon HIT bar */
+    fill_rect(fb, 104, 196, 196, 40, pack_rgba(20, 26, 36, 255));
+    draw_rect_outline(fb, 104, 196, 196, 40, gold);
+    snprintf(buf, sizeof(buf), "R=%02u  %s", (unsigned)g->round_num, LOC_NAME[g->cur_loc]);
+    draw_text(fb, 111, 201, buf, pack_rgba(255, 238, 190, 255), 1, 0);
+    draw_text(fb, 111, 215, "HIT", pack_rgba(255, 255, 255, 255), 1, 0);
+    for (i = 0; i < 10; i++) {
+        int ix = 136 + i * 16;
+        uint32_t c;
+        if (g->hits_arr[i] == 1) c = pack_rgba(248, 168, 52, 255);
+        else if (g->hits_arr[i] == 2) c = pack_rgba(182, 54, 54, 255);
+        else c = pack_rgba(232, 236, 244, 255);
+        /* Mini Sasquatch head/body pip */
+        fill_rect(fb, ix + 2, 213, 8, 5, c);
+        fill_rect(fb, ix + 1, 218, 10, 5, c);
+        put_px(fb, ix + 4, 215, hud_bg);
+        put_px(fb, ix + 7, 215, hud_bg);
+        if (i < g->round_quota) {
+            fill_rect(fb, ix, 226, 12, 3, pack_rgba(236, 184, 72, 255));
+        }
+    }
+
+    /* Box 3: Score + Streak multiplier */
+    fill_rect(fb, 306, 196, 115, 40, pack_rgba(20, 26, 36, 255));
+    draw_rect_outline(fb, 306, 196, 115, 40, gold);
+    snprintf(buf, sizeof(buf), "%07u", (unsigned)g->score);
+    draw_text_center(fb, 363, 204, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+    if (g->streak >= 3) {
+        snprintf(buf, sizeof(buf), "STREAK X%u!", (unsigned)game_streak_mult(g->streak));
+        draw_text_center(fb, 363, 219, buf, pack_rgba(255, 224, 76, 255), 1, 0);
+    } else {
+        draw_text_center(fb, 363, 219, "SCORE", pack_rgba(176, 190, 210, 255), 1, 0);
+    }
+
+    /* Corner touch buttons: PAUSE & MUTE */
+    draw_button(fb, BTN_HUD_PAUSE, "II", 0, pack_rgba(32, 42, 54, 255), gold);
+    draw_button(fb, BTN_HUD_MUTE, g->muted ? "OFF" : "SFX", 0, pack_rgba(32, 42, 54, 255), gold);
+}
+
+/* ============================================================================
+ * Main Render Entry Points
+ * ============================================================================ */
+
+void gfx_render_game(const Game *g, uint32_t *fb) {
+    int i;
+    char buf[40];
+
+    if (!gfx_ready) gfx_init();
+
+    if (g->state == ST_TITLE || g->state == ST_LOC_SELECT) {
+        memcpy(fb, title_bg, sizeof(title_bg));
+        draw_squatch_sprite(fb, g->title_sq_x, 124, ENT_BROWN,
+                            (g->title_sq_pause > 0) ? SQ_LOOK : SQ_ROAM,
+                            (uint8_t)g->frame, g->title_sq_dir, 0);
+
+        /* Title plate */
+        fill_rect(fb, 42, 10, 343, 36, pack_rgba(18, 22, 32, 255));
+        draw_rect_outline(fb, 42, 10, 343, 36, pack_rgba(238, 192, 86, 255));
+        draw_rect_outline(fb, 44, 12, 339, 32, pack_rgba(92, 68, 32, 255));
+        draw_text_center(fb, FB_W / 2, 16, "MT. HOOD 'SQUATCH HUNTER", pack_rgba(255, 228, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+        draw_text_center(fb, FB_W / 2, 35, "WII U GAMEPAD + WII REMOTE EDITION", pack_rgba(226, 232, 244, 255), 1, 0);
+
+        if (g->state == ST_TITLE) {
+            uint32_t wood = pack_rgba(116, 68, 38, 255);
+            uint32_t pine = pack_rgba(32, 84, 52, 255);
+            uint32_t trim = pack_rgba(238, 192, 86, 255);
+            draw_button(fb, BTN_TITLE_1SQ, "1 'SQUATCH TOUR", g->hover_btn == 0, wood, trim);
+            draw_button(fb, BTN_TITLE_2SQ, "2 'SQUATCH TOUR", g->hover_btn == 1, wood, trim);
+            draw_button(fb, BTN_TITLE_LOC, "SELECT LOCATION", g->hover_btn == 2, pine, trim);
+            draw_button(fb, BTN_TITLE_MUTE, g->muted ? "SOUND: OFF" : "SOUND: ON", g->hover_btn == 3,
+                        pack_rgba(38, 46, 58, 255), trim);
+            snprintf(buf, sizeof(buf), "TOP 1SQ:%06u   TOP 2SQ:%06u",
+                     (unsigned)g->save.hi_1sq, (unsigned)g->save.hi_2sq);
+            draw_text_center(fb, FB_W / 2, 228, buf, pack_rgba(236, 220, 176, 255), 1, pack_rgba(0, 0, 0, 255));
+        } else {
+            /* Location Select 4 postcard tiles */
+            for (i = 0; i < NUM_LOCATIONS; i++) {
+                Rect r = BTN_LOC_CARD[i];
+                int sx, sy;
+                uint32_t border = (g->hover_btn == i) ? pack_rgba(255, 242, 132, 255) : pack_rgba(238, 192, 86, 255);
+                fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
+                /* Mini live thumbnail sampled straight from bg_cache! */
+                for (sy = 0; sy < r.h - 20; sy++) {
+                    int src_y = (sy * HUD_Y) / (r.h - 20);
+                    for (sx = 0; sx < r.w; sx++) {
+                        int src_x = (sx * FB_W) / r.w;
+                        put_px(fb, r.x + sx, r.y + sy, bg_cache[i][src_y * FB_W + src_x]);
+                    }
+                }
+                fill_rect(fb, r.x, r.y + r.h - 21, r.w, 21, pack_rgba(20, 26, 36, 255));
+                draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
+                draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 19, LOC_NAME[i], pack_rgba(255, 232, 146, 255), 1, 0);
+                draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 10, LOC_SUB[i], pack_rgba(196, 210, 228, 255), 1, 0);
+            }
+            draw_button(fb, BTN_LOC_BACK, "BACK", g->hover_btn == 4, pack_rgba(74, 48, 36, 255), pack_rgba(238, 192, 86, 255));
+        }
+    } else {
+        /* Gameplay scene */
+        memcpy(fb, bg_cache[g->cur_loc], sizeof(bg_cache[0]));
+        if (g->sky_warn) {
+            fill_rect_blend(fb, 0, 0, FB_W, 118, 255, 118, 128, 70);
+        }
+
+        draw_ambient_fx(g, fb);
+
+        /* Draw active Sasquatches & Decoys BEHIND foreground cover! */
+        if (g->state == ST_WAVE_PLAY) {
+            for (i = 0; i < MAX_ENTITIES; i++) {
+                const Entity *e = &g->ents[i];
+                if (!e->active || e->state == SQ_OFF || e->state == SQ_GONE) continue;
+                if (game_is_entity_decoy(e->kind)) {
+                    draw_decoy_sprite(fb, e->x, e->y, e->kind, e->anim, e->dir);
+                } else {
+                    draw_squatch_sprite(fb, e->x, e->y, e->kind, e->state, e->anim, e->dir,
+                                        (e->state == SQ_HIT && (e->hit_anim & 2)));
+                }
+            }
+        } else if (g->state == ST_WAVE_END) {
+            if (g->wave_result == 1) {
+                draw_ranger_popup(fb, 200, g->popup_y);
+            } else {
+                draw_squatch_sprite(fb, 200, g->popup_y, ENT_BROWN, 99, (uint8_t)g->frame, 0, 0);
+            }
+        } else if (g->state == ST_GAMEOVER) {
+            draw_squatch_sprite(fb, 200, g->popup_y, ENT_BROWN, 99, (uint8_t)g->frame, 0, 0);
+        }
+
+        /* Composite true peek-a-boo foreground cover OVER sprites! */
+        {
+            const uint32_t *fg = fg_layer[g->cur_loc];
+            int k;
+            for (k = 0; k < FB_W * HUD_Y; k++) {
+                if (fg[k] & 0xFFu) fb[k] = fg[k];
+            }
+        }
+
+        /* Round Intro / Clear / Game Over Banner Box */
+        if (g->state == ST_ROUND_INIT || g->state == ST_ROUND_END || g->state == ST_GAMEOVER) {
+            fill_rect(fb, 108, 42, 211, 68, pack_rgba(16, 20, 30, 255));
+            draw_rect_outline(fb, 108, 42, 211, 68, pack_rgba(238, 192, 86, 255));
+            if (g->state == ST_ROUND_INIT) {
+                snprintf(buf, sizeof(buf), "ROUND %02u", (unsigned)g->round_num);
+                draw_text_center(fb, FB_W / 2, 50, buf, pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+                draw_text_center(fb, FB_W / 2, 72, LOC_NAME[g->cur_loc], pack_rgba(255, 255, 255, 255), 1, 0);
+                snprintf(buf, sizeof(buf), "%s  -  HIT %u OF 10", LOC_SUB[g->cur_loc], (unsigned)g->round_quota);
+                draw_text_center(fb, FB_W / 2, 88, buf, pack_rgba(176, 204, 232, 255), 1, 0);
+            } else if (g->state == ST_ROUND_END) {
+                if (g->round_hits == 10) {
+                    draw_text_center(fb, FB_W / 2, 52, "PERFECT HUNT!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
+                    draw_text_center(fb, FB_W / 2, 78, "BONUS +10000 PTS!", pack_rgba(255, 255, 255, 255), 1, 0);
+                } else if (g->round_hits >= g->round_quota) {
+                    draw_text_center(fb, FB_W / 2, 52, "ROUND CLEAR!", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
+                    draw_text_center(fb, FB_W / 2, 78, "NEXT MT. HOOD LOCATION", pack_rgba(255, 255, 255, 255), 1, 0);
+                } else {
+                    draw_text_center(fb, FB_W / 2, 52, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+                    draw_text_center(fb, FB_W / 2, 78, "'SQUATCH ESCAPED!", pack_rgba(255, 232, 224, 255), 1, 0);
+                }
+            } else {
+                draw_text_center(fb, FB_W / 2, 52, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+                snprintf(buf, sizeof(buf), "FINAL SCORE: %u", (unsigned)g->score);
+                draw_text_center(fb, FB_W / 2, 76, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+                draw_text_center(fb, FB_W / 2, 92, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
+            }
+        }
+
+        draw_hud(g, fb);
+
+        /* Subtle brief shot flash */
+        if (g->muzzle_flash > 0) {
+            fill_rect_blend(fb, 0, 0, FB_W, HUD_Y, 255, 248, 224, (uint8_t)(g->muzzle_flash * 26));
+        }
+
+        /* Pause Overlay */
+        if (g->paused) {
+            fill_rect_blend(fb, 0, 0, FB_W, FB_H, 0, 0, 0, 145);
+            fill_rect(fb, 114, 52, 199, 148, pack_rgba(18, 24, 34, 255));
+            draw_rect_outline(fb, 114, 52, 199, 148, pack_rgba(238, 192, 86, 255));
+            draw_text_center(fb, FB_W / 2, 66, "PAUSED", pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+            draw_button(fb, BTN_PAUSE_RESUME, "RESUME", g->hover_btn == 0, pack_rgba(32, 88, 52, 255), pack_rgba(238, 192, 86, 255));
+            draw_button(fb, BTN_PAUSE_MUTE, g->muted ? "SOUND: OFF" : "SOUND: ON", g->hover_btn == 1,
+                        pack_rgba(44, 54, 68, 255), pack_rgba(238, 192, 86, 255));
+            draw_button(fb, BTN_PAUSE_TITLE, "TITLE SCREEN", g->hover_btn == 2, pack_rgba(116, 48, 38, 255), pack_rgba(238, 192, 86, 255));
+        }
+    }
+
+    /* Particles, ripples & floating score popups (on top of cover!) */
+    for (i = 0; i < MAX_PARTICLES; i++) {
+        const Particle *p = &g->parts[i];
+        if (!p->active) continue;
+        fill_rect(fb, p->x, p->y, p->size, p->size, p->color);
+    }
+    for (i = 0; i < MAX_RIPPLES; i++) {
+        const TapRipple *r = &g->ripples[i];
+        if (!r->active) continue;
+        draw_circle_outline(fb, r->x, r->y, 3 + r->age,
+                            r->hit ? pack_rgba(255, 232, 92, 255) : pack_rgba(232, 240, 255, 255));
+    }
+    for (i = 0; i < MAX_POPUPS; i++) {
+        const ScorePopup *sp = &g->popups[i];
+        if (!sp->active) continue;
+        draw_text(fb, sp->x, sp->y, sp->text, sp->color, 1, pack_rgba(0, 0, 0, 255));
+    }
+
+    /* Wii Remote IR aiming crosshair */
+    if (g->input_mode == INPUT_WIIMOTE && g->aim_visible) {
+        draw_crosshair(fb, g->aim_x, g->aim_y);
+    }
+}
+
+void gfx_render_tv_standby(uint32_t *fb) {
+    if (!gfx_ready) gfx_init();
+    memcpy(fb, tv_standby_bg, sizeof(tv_standby_bg));
+}
+
+void gfx_render_drc_status(const Game *g, uint32_t *fb) {
+    int i;
+    char buf[40];
+    if (!gfx_ready) gfx_init();
+
+    draw_sky_grad(fb, 0, FB_H, pack_rgba(10, 14, 24, 255), pack_rgba(18, 24, 38, 255));
+    draw_rect_outline(fb, 8, 8, FB_W - 16, FB_H - 16, pack_rgba(72, 86, 110, 255));
+
+    draw_text_center(fb, FB_W / 2, 20, "WII REMOTE MODE - PLAYING ON TV", pack_rgba(242, 198, 96, 255), 1, 0);
+    snprintf(buf, sizeof(buf), "ROUND %02u  -  %s", (unsigned)(g->round_num ? g->round_num : 1), LOC_NAME[g->cur_loc]);
+    draw_text_center(fb, FB_W / 2, 36, buf, pack_rgba(218, 228, 242, 255), 1, 0);
+
+    /* Big tactile 6-shell magazine readout */
+    fill_rect(fb, 76, 56, 275, 78, pack_rgba(18, 24, 36, 255));
+    draw_rect_outline(fb, 76, 56, 275, 78, pack_rgba(236, 184, 72, 255));
+    if (g->reload_timer > 0) {
+        draw_text_center(fb, FB_W / 2, 82, "RELOADING...", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
+    } else if (g->ammo == 0) {
+        uint32_t col = ((g->frame & 10) < 5) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 224, 92, 255);
+        draw_text_center(fb, FB_W / 2, 84, "PRESS A TO RELOAD!", col, 2, pack_rgba(0, 0, 0, 255));
+    } else {
+        for (i = 0; i < MAG_SIZE; i++) {
+            draw_shell_icon(fb, 94 + i * 42, 72, (i < g->ammo), 5);
+        }
+    }
+
+    /* Score / Streak / Hits */
+    snprintf(buf, sizeof(buf), "SCORE: %07u     STREAK: X%u", (unsigned)g->score, (unsigned)game_streak_mult(g->streak));
+    draw_text_center(fb, FB_W / 2, 150, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+    for (i = 0; i < 10; i++) {
+        int ix = 132 + i * 16;
+        uint32_t c = (g->hits_arr[i] == 1) ? pack_rgba(248, 168, 52, 255) :
+                     ((g->hits_arr[i] == 2) ? pack_rgba(182, 54, 54, 255) : pack_rgba(116, 130, 152, 255));
+        fill_rect(fb, ix, 168, 12, 10, c);
+        draw_rect_outline(fb, ix, 168, 12, 10, pack_rgba(12, 14, 20, 255));
+    }
+
+    /* Return-to-touch banner */
+    fill_rect(fb, 76, 194, 275, 28, pack_rgba(26, 62, 42, 255));
+    draw_rect_outline(fb, 76, 194, 275, 28, pack_rgba(132, 224, 142, 255));
+    draw_text_center(fb, FB_W / 2, 204, "TAP SCREEN FOR GAMEPAD TOUCH MODE", pack_rgba(232, 255, 236, 255), 1, 0);
+}

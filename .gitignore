@@ -1,0 +1,6 @@
+build/
+build_wiiu/
+*.elf
+*.o
+*.tmp
+.DS_Store
