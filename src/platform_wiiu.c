@@ -107,10 +107,17 @@ static void save_load(SaveData *out) {
     memset(out, 0, sizeof(*out));
     FILE *f = fopen(SAVE_PATH, "rb");
     if (!f) return;
-    if (fread(out, 1, sizeof(*out), f) != sizeof(*out) || out->magic != SAVE_MAGIC) {
-        memset(out, 0, sizeof(*out));
-    }
+    size_t n = fread(out, 1, sizeof(*out), f);
     fclose(f);
+    if (n == sizeof(*out) && out->magic == SAVE_MAGIC) {
+        return;
+    }
+    if (n >= 16 && out->magic == SAVE_MAGIC_V1) {
+        out->hi_blitz = 0;
+        out->flags = 0;
+        return;
+    }
+    memset(out, 0, sizeof(*out));
 }
 
 static void save_store(const SaveData *s) {
@@ -352,6 +359,7 @@ static void audio_wiiu_shutdown(void) {
 static uint32_t drc_status_hash(const Game *g) {
     uint32_t h = 2166136261u;
     int i;
+    h = (h ^ (uint32_t)g->mode) * 16777619u;
     h = (h ^ (uint32_t)g->round_num) * 16777619u;
     h = (h ^ (uint32_t)g->cur_loc) * 16777619u;
     h = (h ^ (uint32_t)g->ammo) * 16777619u;
@@ -359,6 +367,9 @@ static uint32_t drc_status_hash(const Game *g) {
     h = (h ^ (uint32_t)(g->ammo == 0 ? (((g->frame & 10u) < 5u) ? 1u : 0u) : 0u)) * 16777619u;
     h = (h ^ g->score) * 16777619u;
     h = (h ^ (uint32_t)game_streak_mult(g->streak)) * 16777619u;
+    h = (h ^ (uint32_t)((g->blitz_timer + 59) / 60)) * 16777619u;
+    h = (h ^ (uint32_t)g->boss.hp) * 16777619u;
+    h = (h ^ (uint32_t)g->player_hp) * 16777619u;
     for (i = 0; i < 10; i++) {
         h = (h ^ (uint32_t)g->hits_arr[i]) * 16777619u;
     }
@@ -404,12 +415,10 @@ int main(int argc, char **argv) {
     uint32_t last_drc_hash = 0;
     int drc_hash_valid = 0;
 
-    /* Real-time 60 Hz fixed-timestep clock + live FPS meter */
+    /* Real-time 60 Hz fixed-timestep clock */
     OSTime last_time = OSGetSystemTime();
-    OSTime fps_time = last_time;
     int64_t accum_us = STEP_US;
-    uint32_t fps_frames = 0;
-    g.fps = 60;
+    g.fps = 0;
 
     while (WHBProcIsRunning()) {
         OSTime now = OSGetSystemTime();
@@ -417,13 +426,6 @@ int main(int argc, char **argv) {
         last_time = now;
         if (dt_us < 0 || dt_us > 100000) dt_us = STEP_US;
         accum_us += dt_us;
-
-        fps_frames++;
-        if (OSTicksToMicroseconds(now - fps_time) >= 1000000LL) {
-            g.fps = (uint8_t)(fps_frames > 99 ? 99 : fps_frames);
-            fps_frames = 0;
-            fps_time = now;
-        }
 
         InputFrame in;
         memset(&in, 0, sizeof(in));
@@ -505,7 +507,7 @@ int main(int argc, char **argv) {
 
         g_cmd_music = g.music_track;
         g_cmd_amb_loc = (uint8_t)g.cur_loc;
-        g_cmd_amb_on = (g.state == ST_WAVE_PLAY) ? 1 : 0;
+        g_cmd_amb_on = (g.state == ST_WAVE_PLAY || g.state == ST_BOSS_INTRO || g.state == ST_BOSS_PLAY) ? 1 : 0;
         g_cmd_muted = g.muted;
         uint8_t sfx_id;
         while ((sfx_id = game_pop_sfx(&g)) != SFX_NONE) {

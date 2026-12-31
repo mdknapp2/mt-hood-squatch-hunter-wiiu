@@ -36,18 +36,14 @@ The game automatically switches between **GamePad Touch** and **Wii Remote TV** 
 
 * **Tap anywhere on the GamePad** while in Wii Remote mode to snap gameplay and audio right back to Touch Mode (the wake-up tap is consumed so you never waste a shot).
 
-## Features (Lighter v1)
-- **4 Mt. Hood Locations:** Trillium Lake (Dawn Mist), Timberline Lodge (Alpine Snow — unobstructed summit!), Ramona Falls (Emerald Falls), and Lost Lake Camp (Moonlit Twilight).
+## Features (v2)
+- **4 Mt. Hood Tour Locations + Summit Ridge Boss Finale:** Trillium Lake (Dawn Mist), Timberline Lodge (Alpine Snow), Ramona Falls (Emerald Falls), Lost Lake Camp (Moonlit Twilight), and **Mt. Hood Summit Ridge** (Blizzard Boss Finale).
+- **Summit Ridge Alpha 'Squatch Boss Finale:** Giant 16-bit Alpha 'Squatch with a **15-hit HP bar**, incoming **snowballs** you can shoot out of the air (`+250 BLOCK!`) vs **3-heart player health**, enraged phase at ≤5 HP, and permanent **Location Select unlock** saved to SD card after beating the 4-stage Tour.
+- **60-Second 'Squatch Blitz Mode:** Nonstop high-score arcade rush with rapid-fire waves, rotating Mt. Hood backdrops, higher Golden 'Squatch odds, and a dedicated Blitz high score on SD card.
 - **6-Shot Magazine + Empty Alert:** Tap/press fire at 0 shells for an empty click and flashing `ZL/ZR RLD!` / `A: RELOAD!` warning.
-- **Arcade Twists:**
-  - **Friendly Decoys** *(Oregon Hikers & Black Bears)* — wastes a shell, resets streak, and deducts `500 pts`.
-  - **Rare Golden 'Squatch** — fast `2000 pt` bonus target!
-  - **Streak Multipliers** (`X2`, `X3`, `X4`) for consecutive clean hits.
-  - **True Peek-a-Boo Cover** — foreground bushes, cattails, and boulders visually hide and shield Sasquatches while ducked down.
-  - **Forest Ranger** thumbs-up popup on hits and cheeky **Laughing Sasquatch** taunt on misses.
-- **Audio & Haptics:** 48 kHz real-time mono PCM synth (*Mt. Hood Trail Rag* title theme, per-location subtle ambient sounds, decaying SFX with zero stuck notes) + GamePad (`VPADControlMotor`) and Wii Remote (`WPADControlMotor`) rumble.
-- **SD Card Save:** High scores for `1-'Squatch Tour` and `2-'Squatch Tour` persist to `sd:/wiiu/apps/mt_hood_squatch_hunter/save.dat`.
-- **Zero-Shader Native GX2 Backend:** Built directly on `wut` (`WHBGfx` + `GX2CopySurface` + `sndcore2`) for rock-solid Aroma Home Menu & screenshot compatibility.
+- **Arcade Twists:** Friendly decoys *(Oregon Hikers & Black Bears)*, rare **Golden 'Squatch** (`2000 pt` base), **Streak Multipliers** (`X2`, `X3`, `X4`), true peek-a-boo foreground cover, Forest Ranger thumbs-up & Laughing Sasquatch taunts.
+- **Locked 60 FPS GPU Scaling & Hardware-Ticked Audio:** GX2 hardware textured-quad scaling (`427×240` → crisp nearest-neighbor 1080p/720p TV & 480p GamePad), 48 kHz `AXRegisterAppFrameCallback` audio (*Mt. Hood Trail Rag*, Summit Ridge boss theme, per-location ambient audio, decaying SFX), and GamePad + Wii Remote rumble.
+- **SD Card Save:** High scores (`1-'Squatch Tour`, `2-'Squatch Tour`, `60s Blitz`) and Boss unlock persist to `sd:/wiiu/apps/mt_hood_squatch_hunter/save.dat`.
 
 ## Building from Source
 
@@ -62,7 +58,3 @@ make -f Makefile.desktop
 ./build/squatch_desktop             # Interactive (mouse = Touch, Q/E/R = reload, Tab = Wii Remote mode)
 ./build/squatch_desktop --autotest  # Audio tail check + capture screenshots to build/shots/
 ```
-
-## Planned for v2
-- Mt. Hood Summit Ridge blizzard boss finale (Alpha 'Squatch, 15-hit HP bar, snowballs, 3-heart health)
-- 60-Second 'Squatch Blitz high-score mode

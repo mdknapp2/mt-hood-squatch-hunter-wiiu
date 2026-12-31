@@ -65,6 +65,16 @@ static const float TITLE_BASS[32] = {
     196.00f,   0.00f, 146.83f,   0.00f, 130.81f,   0.00f, 130.81f,   0.00f,
 };
 
+/* Summit Ridge Boss Battle: driving 16-step D minor alpine boss loop */
+static const float BOSS_MEL[16] = {
+    293.66f, 349.23f, 440.00f, 349.23f, 466.16f, 440.00f, 349.23f, 329.63f,
+    293.66f, 440.00f, 523.25f, 466.16f, 440.00f, 349.23f, 329.63f,   0.00f,
+};
+static const float BOSS_BASS[16] = {
+    146.83f, 146.83f, 174.61f, 146.83f, 116.54f, 116.54f, 130.81f, 130.81f,
+    146.83f, 146.83f, 174.61f, 174.61f, 116.54f, 130.81f, 110.00f, 130.81f,
+};
+
 void synth_init(void) {
     memset(&sfx, 0, sizeof(sfx));
     music_on = 0;
@@ -133,6 +143,33 @@ void synth_play_sfx(SfxId id) {
         case SFX_CLEAR:    sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.85f); break;
         case SFX_PERFECT:  sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.72f); break;
         case SFX_GAMEOVER: sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.90f); break;
+        case SFX_BOSS_ROAR:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.70f);
+            sfx.freq = 145.0f;
+            sfx.freq_decay = 0.999975f;
+            sfx.decay1 = 0.999935f;
+            break;
+        case SFX_BOSS_HIT:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.22f);
+            sfx.freq = 320.0f;
+            sfx.freq_decay = 0.99975f;
+            sfx.decay1 = 0.999625f;
+            break;
+        case SFX_SNOWBALL:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.18f);
+            sfx.freq = 540.0f;
+            sfx.freq_decay = 0.99965f;
+            sfx.decay1 = 0.99955f;
+            break;
+        case SFX_PLAYER_HURT:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.34f);
+            sfx.freq = 150.0f;
+            sfx.freq_decay = 0.99978f;
+            sfx.decay1 = 0.99972f;
+            break;
+        case SFX_TIMER_TICK:
+            sfx.total_samples = (uint32_t)(SYNTH_RATE * 0.05f);
+            break;
         default:           sfx.total_samples = 0; sfx.id = SFX_NONE; break;
     }
 }
@@ -253,6 +290,48 @@ static float render_sfx_sample(void) {
             break;
         }
 
+        case SFX_BOSS_ROAR: {
+            /* Deep growling Yeti/Alpha 'Squatch roar! */
+            sfx.phase = wrap_phase(sfx.phase + sfx.freq * inv_sr);
+            sfx.phase2 = wrap_phase(sfx.phase2 + (sfx.freq * 0.52f) * inv_sr);
+            float bell = (p < 0.15f) ? (p / 0.15f) : (1.0f - (p - 0.15f) / 0.85f);
+            out = (sq_wave(sfx.phase, 0.35f) * 0.30f + tri_wave(sfx.phase2) * 0.25f + next_noise() * 0.24f) * bell;
+            sfx.freq *= sfx.freq_decay;
+            break;
+        }
+
+        case SFX_BOSS_HIT: {
+            /* Heavy meaty thud + armor crack */
+            sfx.phase = wrap_phase(sfx.phase + sfx.freq * inv_sr);
+            out = (sq_wave(sfx.phase, 0.5f) * 0.38f + next_noise() * 0.28f) * sfx.env1;
+            sfx.freq *= sfx.freq_decay;
+            sfx.env1 *= sfx.decay1;
+            break;
+        }
+
+        case SFX_SNOWBALL: {
+            /* Crisp icy whoosh / shatter */
+            sfx.phase = wrap_phase(sfx.phase + sfx.freq * inv_sr);
+            out = (next_noise() * 0.38f + tri_wave(sfx.phase) * 0.24f) * sfx.env1;
+            sfx.freq *= sfx.freq_decay;
+            sfx.env1 *= sfx.decay1;
+            break;
+        }
+
+        case SFX_PLAYER_HURT: {
+            /* Heavy impact crunch + low warning buzz */
+            sfx.phase = wrap_phase(sfx.phase + sfx.freq * inv_sr);
+            out = (sq_wave(sfx.phase, 0.5f) * 0.42f + next_noise() * 0.40f) * sfx.env1;
+            sfx.freq *= sfx.freq_decay;
+            sfx.env1 *= sfx.decay1;
+            break;
+        }
+
+        case SFX_TIMER_TICK:
+            sfx.phase = wrap_phase(sfx.phase + 980.0f * inv_sr);
+            out = sq_wave(sfx.phase, 0.5f) * (1.0f - p) * 0.22f;
+            break;
+
         default:
             break;
     }
@@ -280,6 +359,12 @@ static float render_ambient_sample(void) {
             float lfo = 0.5f + 0.5f * tri_wave(amb_phase1);
             return next_noise() * (0.012f + 0.018f * lfo);
         }
+        case LOC_SUMMIT: {
+            /* Howling Summit Ridge blizzard gust */
+            amb_phase1 = wrap_phase(amb_phase1 + 0.26f * inv_sr);
+            float lfo = 0.5f + 0.5f * tri_wave(amb_phase1);
+            return next_noise() * (0.028f + 0.032f * lfo);
+        }
         case LOC_LOSTLAKE: {
             /* Quiet night cricket chirp pulses (no sinf/fmodf!) */
             const uint32_t period = (uint32_t)(SYNTH_RATE * 1.8f);
@@ -302,7 +387,8 @@ static float render_ambient_sample(void) {
 void synth_render_mono(int16_t *out, int samples) {
     int i;
     float inv_sr = 1.0f / (float)SYNTH_RATE;
-    uint32_t step_len = (uint32_t)(SYNTH_RATE * 0.185f); /* ~162 BPM eighth notes */
+    uint32_t step_len = (uint32_t)(SYNTH_RATE * 0.185f);      /* ~162 BPM title rag */
+    uint32_t boss_step_len = (uint32_t)(SYNTH_RATE * 0.135f); /* Faster urgent boss beat */
 
     if (muted) {
         memset(out, 0, (size_t)samples * sizeof(int16_t));
@@ -328,6 +414,21 @@ void synth_render_mono(int16_t *out, int samples) {
                 mix += tri_wave(mus_phase2) * env * 0.22f;
             }
             mus_sample++;
+        } else if (music_on == 2) {
+            uint32_t step = (mus_sample / boss_step_len) % 16;
+            float mel_f = BOSS_MEL[step];
+            float bas_f = BOSS_BASS[step];
+            float env = 1.0f - 0.45f * ((float)(mus_sample % boss_step_len) / (float)boss_step_len);
+            if (mel_f > 0.0f) {
+                mus_phase1 = wrap_phase(mus_phase1 + mel_f * inv_sr);
+                mix += sq_wave(mus_phase1, 0.25f) * env * 0.12f;
+            }
+            if (bas_f > 0.0f) {
+                mus_phase2 = wrap_phase(mus_phase2 + bas_f * inv_sr);
+                mix += tri_wave(mus_phase2) * env * 0.18f;
+            }
+            mus_sample++;
+            mix += render_ambient_sample();
         } else {
             mix += render_ambient_sample();
         }

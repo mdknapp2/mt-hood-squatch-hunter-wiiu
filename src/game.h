@@ -3,10 +3,18 @@
 
 #include <stdint.h>
 
-/* Logical 16:9 retro pixel-art framebuffer (2x nearest-neighbor -> 854x480 DRC, ~3x -> 1280x720 TV) */
+/* Logical 16:9 retro pixel-art framebuffer (GPU-scaled crisp nearest-neighbor to 1080p/720p TV & 854x480 DRC) */
 #define FB_W 427
 #define FB_H 240
 #define HUD_Y 192
+
+/* Game modes */
+typedef enum {
+    MODE_TOUR_1SQ = 0,  /* Classic 1-Sasquatch 4-location tour -> Summit Ridge Boss Finale */
+    MODE_TOUR_2SQ = 1,  /* Classic 2-Sasquatch 4-location tour -> Summit Ridge Boss Finale */
+    MODE_BLITZ    = 2,  /* 60-Second 'Squatch Blitz high-score rush */
+    MODE_BOSS     = 3   /* Direct Summit Ridge Alpha 'Squatch Boss battle (from Location Select) */
+} GameMode;
 
 /* Game states */
 typedef enum {
@@ -16,17 +24,23 @@ typedef enum {
     ST_WAVE_PLAY,
     ST_WAVE_END,
     ST_ROUND_END,
+    ST_BOSS_INTRO,
+    ST_BOSS_PLAY,
+    ST_BOSS_VICTORY,
     ST_GAMEOVER
 } GameState;
 
-/* Locations (extensible enum for v2 Summit Ridge boss) */
+/* Locations (4 Tour locations + Summit Ridge Boss Finale) */
 typedef enum {
     LOC_TRILLIUM = 0,
     LOC_TIMBERLINE,
     LOC_RAMONA,
     LOC_LOSTLAKE,
+    LOC_SUMMIT,
     NUM_LOCATIONS
 } LocationId;
+
+#define NUM_TOUR_LOCATIONS 4
 
 /* Hybrid input mode */
 typedef enum {
@@ -56,6 +70,15 @@ typedef enum {
     SQ_GONE
 } EntityState;
 
+/* Boss states */
+typedef enum {
+    BOSS_ST_ROAM = 0,
+    BOSS_ST_WINDUP,     /* Raising giant snowball before throwing */
+    BOSS_ST_DUCK,       /* Brief duck behind snow ridge cover */
+    BOSS_ST_STUN,       /* Recoiling from hit */
+    BOSS_ST_DEFEATED
+} BossState;
+
 /* Sound effects IDs */
 typedef enum {
     SFX_NONE = 0,
@@ -70,16 +93,29 @@ typedef enum {
     SFX_BLIP,
     SFX_CLEAR,
     SFX_PERFECT,
-    SFX_GAMEOVER
+    SFX_GAMEOVER,
+    SFX_BOSS_ROAR,
+    SFX_BOSS_HIT,
+    SFX_SNOWBALL,
+    SFX_PLAYER_HURT,
+    SFX_TIMER_TICK
 } SfxId;
 
-#define MAG_SIZE 6
-#define RELOAD_FRAMES 27 /* ~0.45s at 60 Hz */
-#define MAX_ENTITIES 3   /* Up to 2 Sasquatches + 1 optional friendly decoy */
-#define MAX_PARTICLES 48
-#define MAX_POPUPS 6
-#define MAX_RIPPLES 4
-#define SAVE_MAGIC 0x4D485331u /* "MHS1" */
+#define MAG_SIZE        6
+#define RELOAD_FRAMES   27   /* ~0.45s at 60 Hz */
+#define MAX_ENTITIES    3    /* Up to 2 Sasquatches + 1 optional friendly decoy */
+#define MAX_SNOWBALLS   4    /* Up to 4 simultaneous boss snowballs */
+#define MAX_PARTICLES   48
+#define MAX_POPUPS      6
+#define MAX_RIPPLES     4
+
+#define BOSS_MAX_HP     15
+#define PLAYER_MAX_HP   3
+#define BLITZ_FRAMES    (60 * 60) /* 60.0 seconds @ 60 Hz */
+
+#define SAVE_MAGIC_V1           0x4D485331u /* "MHS1" */
+#define SAVE_MAGIC              0x4D485332u /* "MHS2" */
+#define SAVE_FLAG_BOSS_UNLOCKED 0x00000001u
 
 typedef struct {
     int16_t  x, y;          /* Logical 427x240 touch position */
@@ -100,7 +136,8 @@ typedef struct {
     uint32_t magic;
     uint32_t hi_1sq;
     uint32_t hi_2sq;
-    uint32_t reserved;      /* Reserved for v2 Blitz / Boss unlock */
+    uint32_t hi_blitz;
+    uint32_t flags;         /* SAVE_FLAG_* bitmask */
 } SaveData;
 
 typedef struct {
@@ -117,6 +154,30 @@ typedef struct {
     uint8_t  cover_slot;    /* Ground Y reference */
     uint8_t  hit_anim;
 } Entity;
+
+typedef struct {
+    uint8_t  active;
+    float    x, y;
+    float    vx, vy;
+    float    z;             /* 0.0 (at boss) -> 1.0 (hits player!) */
+    float    vz;
+    uint8_t  spin;
+} Snowball;
+
+typedef struct {
+    int16_t  x, y;          /* Top-left of giant 44x56 Alpha 'Squatch */
+    int8_t   vx;
+    uint8_t  dir;
+    uint8_t  hp;
+    uint8_t  max_hp;
+    uint8_t  state;         /* BossState */
+    uint8_t  enraged;       /* 1 when hp <= 5 */
+    uint8_t  flash;         /* Hit flash frames */
+    uint8_t  anim;
+    uint16_t timer;
+    uint16_t throw_cd;
+    uint8_t  throws_left;   /* Multi-throw burst when enraged */
+} Boss;
 
 typedef struct {
     uint8_t  active;
@@ -148,6 +209,7 @@ typedef struct {
 } Rect;
 
 typedef struct {
+    GameMode  mode;
     GameState state;
     InputMode input_mode;
     uint8_t   paused;
@@ -163,6 +225,18 @@ typedef struct {
     uint8_t   wave_result;  /* 0=miss, 1=hit, 2=decoy oops */
     uint8_t   popup_y;
     uint16_t  state_timer;
+
+    /* 60-Second Blitz mode */
+    uint16_t  blitz_timer;      /* Counts down from BLITZ_FRAMES to 0 */
+    uint16_t  blitz_hits;
+    uint8_t   blitz_last_sec;
+
+    /* Summit Ridge Boss Finale */
+    Boss      boss;
+    Snowball  snowballs[MAX_SNOWBALLS];
+    uint8_t   player_hp;
+    uint8_t   hurt_flash;       /* Red screen damage flash */
+    uint8_t   boss_just_unlocked;
 
     /* 6-shot magazine & reload */
     uint8_t   ammo;
@@ -195,7 +269,7 @@ typedef struct {
     /* Pending audio cues (consumed by platform / synth) */
     uint8_t   pending_sfx[4];
     uint8_t   pending_sfx_count;
-    uint8_t   music_track;      /* 0=ambient/off, 1=title theme */
+    uint8_t   music_track;      /* 0=ambient/off, 1=title theme, 2=boss tension */
 
     /* Title strolling Sasquatch */
     int16_t   title_sq_x;
@@ -217,10 +291,12 @@ typedef struct {
 /* Shared UI Button rects (logical 427x240) */
 extern const Rect BTN_TITLE_1SQ;
 extern const Rect BTN_TITLE_2SQ;
+extern const Rect BTN_TITLE_BLITZ;
 extern const Rect BTN_TITLE_LOC;
 extern const Rect BTN_TITLE_MUTE;
 
-extern const Rect BTN_LOC_CARD[NUM_LOCATIONS];
+extern const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS];
+extern const Rect BTN_LOC_SUMMIT;
 extern const Rect BTN_LOC_BACK;
 
 extern const Rect BTN_HUD_AMMO;

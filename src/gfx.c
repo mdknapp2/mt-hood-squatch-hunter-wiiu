@@ -685,6 +685,55 @@ static void build_lostlake(uint32_t *bg, uint32_t *fg) {
                    pack_rgba(32, 62, 38, 255), pack_rgba(56, 86, 48, 255));
 }
 
+static void build_summit(uint32_t *bg, uint32_t *fg) {
+    int x, y;
+    /* Dramatic storm-slate alpine blizzard sky */
+    draw_sky_grad(bg, 0, 128, pack_rgba(18, 28, 52, 255), pack_rgba(74, 102, 138, 255));
+    /* Swirling blizzard cloud bands */
+    for (y = 14; y < 84; y += 16) {
+        fill_rect_blend(bg, 0, y, FB_W, 7, 186, 210, 236, 48);
+    }
+    /* Massive up-close Mt. Hood glacier summit & cornice */
+    draw_mt_hood_16bit(bg, 214, 16, 152, 188, 196,
+                       pack_rgba(232, 244, 255, 255), pack_rgba(92, 128, 174, 255),
+                       pack_rgba(72, 86, 112, 255), pack_rgba(32, 42, 64, 255));
+    /* Wind-scoured alpine snowfield */
+    for (y = 128; y < HUD_Y; y++) {
+        float t = (float)(y - 128) / (float)(HUD_Y - 128);
+        uint32_t base = lerp_rgb(pack_rgba(192, 216, 242, 255), pack_rgba(136, 168, 206, 255), t);
+        for (x = 0; x < FB_W; x++) {
+            int drift = (int)(3.0f * sinf((float)x * 0.04f + (float)y * 0.09f));
+            uint32_t c = ((x + y + drift) & 7) == 0 ? pack_rgba(226, 240, 255, 255) : base;
+            put_px(bg, x, y, c);
+        }
+    }
+    /* Jagged dark basalt crags framing left & right of the summit ridge */
+    for (x = 0; x < 72; x++) {
+        int top = 112 + x / 2 + (int)(hash2(x / 6, 17) % 10);
+        fill_rect(bg, x, top, 1, HUD_Y - top, pack_rgba(44, 54, 74, 255));
+        fill_rect(bg, x, top, 1, 3, pack_rgba(224, 238, 252, 255));
+    }
+    for (x = FB_W - 72; x < FB_W; x++) {
+        int dx = FB_W - 1 - x;
+        int top = 110 + dx / 2 + (int)(hash2(x / 6, 29) % 10);
+        fill_rect(bg, x, top, 1, HUD_Y - top, pack_rgba(44, 54, 74, 255));
+        fill_rect(bg, x, top, 1, 3, pack_rgba(224, 238, 252, 255));
+    }
+
+    /* Foreground snowdrift & basalt boulder ridge cover (boss can duck behind!) */
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    for (x = 0; x < FB_W; x++) {
+        int ridge = 166 + (int)(6.0f * sinf((float)x * 0.032f)) + (int)(hash2(x / 5, 73) % 5);
+        for (y = ridge; y < HUD_Y; y++) {
+            uint32_t c;
+            if (y < ridge + 3) c = pack_rgba(242, 250, 255, 255);
+            else if (y < ridge + 10) c = pack_rgba(182, 208, 236, 255);
+            else c = ((x + y) & 3) ? pack_rgba(98, 126, 164, 255) : pack_rgba(64, 82, 114, 255);
+            put_px(fg, x, y, c);
+        }
+    }
+}
+
 static void build_title_bg(uint32_t *bg) {
     int x, i;
     draw_sky_grad(bg, 0, 156, pack_rgba(16, 26, 64, 255), pack_rgba(222, 128, 88, 255));
@@ -725,6 +774,7 @@ void gfx_init(void) {
     build_timberline(bg_cache[LOC_TIMBERLINE], fg_layer[LOC_TIMBERLINE]);
     build_ramona(bg_cache[LOC_RAMONA], fg_layer[LOC_RAMONA]);
     build_lostlake(bg_cache[LOC_LOSTLAKE], fg_layer[LOC_LOSTLAKE]);
+    build_summit(bg_cache[LOC_SUMMIT], fg_layer[LOC_SUMMIT]);
     for (loc = 0; loc < NUM_LOCATIONS; loc++) {
         int min_y = HUD_Y;
         for (y = 0; y < HUD_Y && min_y == HUD_Y; y++) {
@@ -1062,6 +1112,145 @@ static void draw_button(uint32_t *fb, Rect r, const char *label, int hover, uint
 }
 
 /* ============================================================================
+ * v2 Boss Finale Sprites: Giant Alpha 'Squatch (44x56), Snowballs & Hearts
+ * ============================================================================ */
+
+static void draw_heart_icon(uint32_t *fb, int x, int y, int full) {
+    static const char *const HEART[8] = {
+        ".11..11.",
+        "12211221",
+        "12322221",
+        "12222221",
+        ".122221.",
+        "..1221..",
+        "...11...",
+        "........",
+    };
+    uint32_t pal[8] = {0};
+    pal[1] = pack_rgba(32, 12, 16, 255);
+    pal[2] = full ? pack_rgba(232, 48, 56, 255) : pack_rgba(52, 58, 72, 255);
+    pal[3] = full ? pack_rgba(255, 164, 172, 255) : pack_rgba(74, 82, 98, 255);
+    draw_grid_sprite(fb, x, y, HEART, 8, 8, 2, 0, pal);
+}
+
+static void draw_boss_sprite(uint32_t *fb, const Boss *b) {
+    static const char *const BOSS_WALK[19] = {
+        "....111111....",
+        "...12233221...",
+        "..1223333221..",
+        "..1211111121..",
+        "..1215115121..",
+        "..1244444421..",
+        "..1224114221..",
+        ".112233332211.",
+        "12222233222221",
+        "12212222221221",
+        "12211222211221",
+        "1441.1221.1441",
+        "111..1221..111",
+        "...11222211...",
+        "..1221111221..",
+        ".1221....1221.",
+        ".1221....1221.",
+        "1221......1221",
+        "1111......1111",
+    };
+    static const char *const BOSS_THROW[19] = {
+        "111..1111..111",
+        "141.123321.141",
+        "12112233221121",
+        ".121111111121.",
+        "..1215115121..",
+        "..1244114421..",
+        "..1224444221..",
+        "..1122332211..",
+        "...12222221...",
+        "...12222221...",
+        "...12222221...",
+        "...12222221...",
+        "...12222221...",
+        "..1221111221..",
+        ".1221....1221.",
+        ".121......121.",
+        "1221......1221",
+        "1221......1221",
+        "1111......1111",
+    };
+
+    uint32_t pal[8] = {0};
+    if (b->flash > 0 && (b->flash & 2)) {
+        pal[1] = pal[2] = pal[3] = pal[4] = pal[5] = pack_rgba(255, 255, 255, 255);
+    } else if (b->enraged) {
+        pal[1] = pack_rgba(38, 16, 24, 255);
+        pal[2] = pack_rgba(92, 98, 122, 255);
+        pal[3] = pack_rgba(210, 224, 246, 255);
+        pal[4] = pack_rgba(232, 186, 172, 255);
+        pal[5] = pack_rgba(255, 54, 42, 255);  /* Blazing crimson eyes when enraged! */
+    } else {
+        pal[1] = pack_rgba(22, 28, 42, 255);
+        pal[2] = pack_rgba(86, 102, 128, 255);
+        pal[3] = pack_rgba(196, 218, 244, 255); /* Frosted alpine silverback mane */
+        pal[4] = pack_rgba(214, 198, 188, 255);
+        pal[5] = pack_rgba(255, 198, 48, 255);  /* Glowing amber eyes */
+    }
+
+    const char *const *art = (b->state == BOSS_ST_WINDUP || b->state == BOSS_ST_STUN) ? BOSS_THROW : BOSS_WALK;
+    /* 14x19 grid at scale 3 = 42x57 giant imposing Boss! */
+    draw_grid_sprite(fb, b->x + 1, b->y, art, 19, 14, 3, b->dir, pal);
+
+    /* Snowball held overhead during windup telegraph! */
+    if (b->state == BOSS_ST_WINDUP) {
+        int sx = b->x + 22;
+        int sy = b->y - 6;
+        fill_rect(fb, sx - 6, sy - 6, 12, 12, pack_rgba(212, 236, 255, 255));
+        fill_rect(fb, sx - 4, sy - 4, 8, 8, pack_rgba(255, 255, 255, 255));
+        draw_circle_outline(fb, sx, sy, 6, pack_rgba(72, 112, 158, 255));
+    }
+}
+
+static void draw_snowball(uint32_t *fb, const Snowball *sb) {
+    int cx = (int)sb->x;
+    int cy = (int)sb->y;
+    int r = 5 + (int)(sb->z * 13.0f);
+    int dy, dx;
+    uint32_t rim = (sb->z > 0.65f) ? pack_rgba(255, 86, 72, 255) : pack_rgba(68, 108, 156, 255);
+    uint32_t shd = pack_rgba(164, 206, 242, 255);
+    uint32_t mid = pack_rgba(228, 244, 255, 255);
+    uint32_t hi  = pack_rgba(255, 255, 255, 255);
+
+    for (dy = -r; dy <= r; dy++) {
+        for (dx = -r; dx <= r; dx++) {
+            int d2 = dx * dx + dy * dy;
+            if (d2 > r * r) continue;
+            uint32_t c;
+            if (d2 > (r - 1) * (r - 1)) c = rim;
+            else if (dx + dy < -r / 3) c = hi;
+            else if (dx + dy > r / 2) c = shd;
+            else c = mid;
+            put_px(fb, cx + dx, cy + dy, c);
+        }
+    }
+}
+
+static void draw_boss_hp_bar(const Game *g, uint32_t *fb) {
+    int i;
+    int bar_x = 118, bar_y = 14, seg_w = 11, seg_h = 8;
+    fill_rect(fb, 110, 4, 207, 24, pack_rgba(16, 22, 34, 255));
+    draw_rect_outline(fb, 110, 4, 207, 24, g->boss.enraged ? pack_rgba(255, 92, 76, 255) : pack_rgba(238, 192, 86, 255));
+    draw_text_center(fb, FB_W / 2, 6,
+                     g->boss.enraged ? "ALPHA 'SQUATCH (ENRAGED!)" : "ALPHA 'SQUATCH",
+                     g->boss.enraged ? pack_rgba(255, 116, 98, 255) : pack_rgba(255, 228, 128, 255), 1, 0);
+    for (i = 0; i < BOSS_MAX_HP; i++) {
+        int sx = bar_x + i * (seg_w + 2);
+        uint32_t col = (i < g->boss.hp)
+            ? (g->boss.enraged ? pack_rgba(255, 76, 62, 255) : pack_rgba(236, 178, 56, 255))
+            : pack_rgba(38, 44, 58, 255);
+        fill_rect(fb, sx, bar_y, seg_w, seg_h, col);
+        draw_rect_outline(fb, sx, bar_y, seg_w, seg_h, pack_rgba(12, 16, 24, 255));
+    }
+}
+
+/* ============================================================================
  * Ambient Location FX
  * ============================================================================ */
 
@@ -1095,6 +1284,13 @@ static void draw_ambient_fx(const Game *g, uint32_t *fb) {
             int cx = 104 + (42 - (88 - cy)) / 2;
             fill_rect_blend(fb, cx, cy, 8, 5, 232, 240, 248, 120);
         }
+    } else if (g->cur_loc == LOC_SUMMIT) {
+        /* Driving diagonal Summit Ridge blizzard! */
+        for (i = 0; i < 36; i++) {
+            int sx = (int)((hash2(i, 19) + f * 3 + i * 23) % FB_W);
+            int sy = (int)((hash2(i, 41) + f * 2 + i * 11) % HUD_Y);
+            fill_rect(fb, sx, sy, (i & 3) ? 2 : 3, 1, pack_rgba(242, 250, 255, 255));
+        }
     } else if (g->cur_loc == LOC_RAMONA) {
         /* Cascading mist spray */
         for (i = 0; i < 12; i++) {
@@ -1119,6 +1315,7 @@ static const char *const LOC_NAME[NUM_LOCATIONS] = {
     "TIMBERLINE LODGE",
     "RAMONA FALLS",
     "LOST LAKE CAMP",
+    "SUMMIT RIDGE",
 };
 
 static const char *const LOC_SUB[NUM_LOCATIONS] = {
@@ -1126,11 +1323,12 @@ static const char *const LOC_SUB[NUM_LOCATIONS] = {
     "ALPINE SNOW",
     "EMERALD FALLS",
     "MOONLIT CAMP",
+    "BLIZZARD BOSS",
 };
 
 static void draw_hud(const Game *g, uint32_t *fb) {
     int i;
-    char buf[32];
+    char buf[36];
     uint32_t hud_bg = pack_rgba(14, 18, 24, 255);
     uint32_t gold = pack_rgba(236, 184, 72, 255);
 
@@ -1159,25 +1357,43 @@ static void draw_hud(const Game *g, uint32_t *fb) {
         }
     }
 
-    /* Box 2: Round / Location + 10-icon HIT bar */
+    /* Box 2: Mode-specific status (Boss Hearts / Blitz Timer / Tour Hit Bar) */
     fill_rect(fb, 104, 196, 196, 40, pack_rgba(20, 26, 36, 255));
     draw_rect_outline(fb, 104, 196, 196, 40, gold);
-    snprintf(buf, sizeof(buf), "R=%02u  %s", (unsigned)g->round_num, LOC_NAME[g->cur_loc]);
-    draw_text(fb, 111, 201, buf, pack_rgba(255, 238, 190, 255), 1, 0);
-    draw_text(fb, 111, 215, "HIT", pack_rgba(255, 255, 255, 255), 1, 0);
-    for (i = 0; i < 10; i++) {
-        int ix = 136 + i * 16;
-        uint32_t c;
-        if (g->hits_arr[i] == 1) c = pack_rgba(248, 168, 52, 255);
-        else if (g->hits_arr[i] == 2) c = pack_rgba(182, 54, 54, 255);
-        else c = pack_rgba(232, 236, 244, 255);
-        /* Mini Sasquatch head/body pip */
-        fill_rect(fb, ix + 2, 213, 8, 5, c);
-        fill_rect(fb, ix + 1, 218, 10, 5, c);
-        put_px(fb, ix + 4, 215, hud_bg);
-        put_px(fb, ix + 7, 215, hud_bg);
-        if (i < g->round_quota) {
-            fill_rect(fb, ix, 226, 12, 3, pack_rgba(236, 184, 72, 255));
+
+    if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY || g->state == ST_BOSS_VICTORY || g->cur_loc == LOC_SUMMIT) {
+        draw_text_center(fb, 202, 200, "SUMMIT RIDGE - BOSS FINALE", pack_rgba(164, 218, 255, 255), 1, 0);
+        draw_text(fb, 114, 216, "HEALTH:", pack_rgba(255, 232, 224, 255), 1, 0);
+        for (i = 0; i < PLAYER_MAX_HP; i++) {
+            draw_heart_icon(fb, 162 + i * 22, 211, i < g->player_hp);
+        }
+        draw_text(fb, 232, 216, "SHOOT ICE!", pack_rgba(180, 228, 255, 255), 1, 0);
+    } else if (g->mode == MODE_BLITZ) {
+        uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
+        uint32_t tcol = (sec <= 10 && (g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 232, 112, 255);
+        snprintf(buf, sizeof(buf), "BLITZ  -  %s", LOC_NAME[g->cur_loc]);
+        draw_text_center(fb, 202, 200, buf, pack_rgba(176, 214, 244, 255), 1, 0);
+        snprintf(buf, sizeof(buf), "TIME %02uS", (unsigned)sec);
+        draw_text(fb, 114, 214, buf, tcol, 2, pack_rgba(0, 0, 0, 255));
+        snprintf(buf, sizeof(buf), "HITS:%u", (unsigned)g->blitz_hits);
+        draw_text(fb, 232, 218, buf, pack_rgba(232, 240, 252, 255), 1, 0);
+    } else {
+        snprintf(buf, sizeof(buf), "R=%02u  %s", (unsigned)g->round_num, LOC_NAME[g->cur_loc]);
+        draw_text(fb, 111, 201, buf, pack_rgba(255, 238, 190, 255), 1, 0);
+        draw_text(fb, 111, 215, "HIT", pack_rgba(255, 255, 255, 255), 1, 0);
+        for (i = 0; i < 10; i++) {
+            int ix = 136 + i * 16;
+            uint32_t c;
+            if (g->hits_arr[i] == 1) c = pack_rgba(248, 168, 52, 255);
+            else if (g->hits_arr[i] == 2) c = pack_rgba(182, 54, 54, 255);
+            else c = pack_rgba(232, 236, 244, 255);
+            fill_rect(fb, ix + 2, 213, 8, 5, c);
+            fill_rect(fb, ix + 1, 218, 10, 5, c);
+            put_px(fb, ix + 4, 215, hud_bg);
+            put_px(fb, ix + 7, 215, hud_bg);
+            if (i < g->round_quota) {
+                fill_rect(fb, ix, 226, 12, 3, pack_rgba(236, 184, 72, 255));
+            }
         }
     }
 
@@ -1204,56 +1420,85 @@ static void draw_hud(const Game *g, uint32_t *fb) {
 
 void gfx_render_game(const Game *g, uint32_t *fb) {
     int i;
-    char buf[40];
+    char buf[48];
 
     if (!gfx_ready) gfx_init();
 
     if (g->state == ST_TITLE || g->state == ST_LOC_SELECT) {
         memcpy(fb, title_bg, sizeof(title_bg));
-        draw_squatch_sprite(fb, g->title_sq_x, 124, ENT_BROWN,
+        draw_squatch_sprite(fb, g->title_sq_x, 116, ENT_BROWN,
                             (g->title_sq_pause > 0) ? SQ_LOOK : SQ_ROAM,
                             (uint8_t)g->frame, g->title_sq_dir, 0);
 
         /* Title plate */
-        fill_rect(fb, 42, 10, 343, 36, pack_rgba(18, 22, 32, 255));
-        draw_rect_outline(fb, 42, 10, 343, 36, pack_rgba(238, 192, 86, 255));
-        draw_rect_outline(fb, 44, 12, 339, 32, pack_rgba(92, 68, 32, 255));
-        draw_text_center(fb, FB_W / 2, 16, "MT. HOOD 'SQUATCH HUNTER", pack_rgba(255, 228, 128, 255), 2, pack_rgba(0, 0, 0, 255));
-        draw_text_center(fb, FB_W / 2, 35, "WII U GAMEPAD + WII REMOTE EDITION", pack_rgba(226, 232, 244, 255), 1, 0);
+        fill_rect(fb, 42, 8, 343, 36, pack_rgba(18, 22, 32, 255));
+        draw_rect_outline(fb, 42, 8, 343, 36, pack_rgba(238, 192, 86, 255));
+        draw_rect_outline(fb, 44, 10, 339, 32, pack_rgba(92, 68, 32, 255));
+        draw_text_center(fb, FB_W / 2, 14, "MT. HOOD 'SQUATCH HUNTER", pack_rgba(255, 228, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+        draw_text_center(fb, FB_W / 2, 33, "WII U EDITION V2 - GAMEPAD + WII REMOTE", pack_rgba(226, 232, 244, 255), 1, 0);
 
         if (g->state == ST_TITLE) {
-            uint32_t wood = pack_rgba(116, 68, 38, 255);
-            uint32_t pine = pack_rgba(32, 84, 52, 255);
-            uint32_t trim = pack_rgba(238, 192, 86, 255);
-            draw_button(fb, BTN_TITLE_1SQ, "1 'SQUATCH TOUR", g->hover_btn == 0, wood, trim);
-            draw_button(fb, BTN_TITLE_2SQ, "2 'SQUATCH TOUR", g->hover_btn == 1, wood, trim);
-            draw_button(fb, BTN_TITLE_LOC, "SELECT LOCATION", g->hover_btn == 2, pine, trim);
-            draw_button(fb, BTN_TITLE_MUTE, g->muted ? "SOUND: OFF" : "SOUND: ON", g->hover_btn == 3,
+            uint32_t wood  = pack_rgba(116, 68, 38, 255);
+            uint32_t blitz = pack_rgba(138, 48, 38, 255);
+            uint32_t pine  = pack_rgba(32, 84, 52, 255);
+            uint32_t trim  = pack_rgba(238, 192, 86, 255);
+            draw_button(fb, BTN_TITLE_1SQ,   "1 'SQUATCH TOUR", g->hover_btn == 0, wood, trim);
+            draw_button(fb, BTN_TITLE_2SQ,   "2 'SQUATCH TOUR", g->hover_btn == 1, wood, trim);
+            draw_button(fb, BTN_TITLE_BLITZ, "60S BLITZ",       g->hover_btn == 2, blitz, trim);
+            draw_button(fb, BTN_TITLE_LOC,   "LOCATIONS",       g->hover_btn == 3, pine, trim);
+            draw_button(fb, BTN_TITLE_MUTE,  g->muted ? "SFX: OFF" : "SFX: ON", g->hover_btn == 4,
                         pack_rgba(38, 46, 58, 255), trim);
-            snprintf(buf, sizeof(buf), "TOP 1SQ:%06u   TOP 2SQ:%06u",
-                     (unsigned)g->save.hi_1sq, (unsigned)g->save.hi_2sq);
-            draw_text_center(fb, FB_W / 2, 228, buf, pack_rgba(236, 220, 176, 255), 1, pack_rgba(0, 0, 0, 255));
+            snprintf(buf, sizeof(buf), "1SQ:%06u  2SQ:%06u  BLITZ:%06u",
+                     (unsigned)g->save.hi_1sq, (unsigned)g->save.hi_2sq, (unsigned)g->save.hi_blitz);
+            draw_text_center(fb, FB_W / 2, 222, buf, pack_rgba(236, 220, 176, 255), 1, pack_rgba(0, 0, 0, 255));
         } else {
-            /* Location Select 4 postcard tiles */
-            for (i = 0; i < NUM_LOCATIONS; i++) {
+            /* Location Select: 4 Tour postcard tiles + 5th Summit Ridge Boss unlock card */
+            for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
                 Rect r = BTN_LOC_CARD[i];
                 int sx, sy;
                 uint32_t border = (g->hover_btn == i) ? pack_rgba(255, 242, 132, 255) : pack_rgba(238, 192, 86, 255);
                 fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
-                /* Mini live thumbnail sampled straight from bg_cache! */
-                for (sy = 0; sy < r.h - 20; sy++) {
-                    int src_y = (sy * HUD_Y) / (r.h - 20);
+                for (sy = 0; sy < r.h - 19; sy++) {
+                    int src_y = (sy * HUD_Y) / (r.h - 19);
                     for (sx = 0; sx < r.w; sx++) {
                         int src_x = (sx * FB_W) / r.w;
                         put_px(fb, r.x + sx, r.y + sy, bg_cache[i][src_y * FB_W + src_x]);
                     }
                 }
-                fill_rect(fb, r.x, r.y + r.h - 21, r.w, 21, pack_rgba(20, 26, 36, 255));
+                fill_rect(fb, r.x, r.y + r.h - 19, r.w, 19, pack_rgba(20, 26, 36, 255));
                 draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
-                draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 19, LOC_NAME[i], pack_rgba(255, 232, 146, 255), 1, 0);
-                draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 10, LOC_SUB[i], pack_rgba(196, 210, 228, 255), 1, 0);
+                draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 17, LOC_NAME[i], pack_rgba(255, 232, 146, 255), 1, 0);
+                draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 9, LOC_SUB[i], pack_rgba(196, 210, 228, 255), 1, 0);
             }
-            draw_button(fb, BTN_LOC_BACK, "BACK", g->hover_btn == 4, pack_rgba(74, 48, 36, 255), pack_rgba(238, 192, 86, 255));
+
+            /* 5th Card: Summit Ridge Boss Finale (unlocked via SD save after beating 4-stage Tour) */
+            {
+                Rect r = BTN_LOC_SUMMIT;
+                int unlocked = (g->save.flags & SAVE_FLAG_BOSS_UNLOCKED) ? 1 : 0;
+                uint32_t border = (g->hover_btn == 4) ? pack_rgba(255, 242, 132, 255)
+                                                      : (unlocked ? pack_rgba(148, 220, 255, 255) : pack_rgba(110, 120, 138, 255));
+                fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
+                if (unlocked) {
+                    int sx, sy;
+                    for (sy = 0; sy < r.h; sy++) {
+                        int src_y = (sy * HUD_Y) / r.h;
+                        for (sx = 0; sx < 76; sx++) {
+                            int src_x = (sx * FB_W) / 76;
+                            put_px(fb, r.x + sx, r.y + sy, bg_cache[LOC_SUMMIT][src_y * FB_W + src_x]);
+                        }
+                    }
+                    fill_rect(fb, r.x + 76, r.y, r.w - 76, r.h, pack_rgba(20, 32, 52, 255));
+                    draw_text_center(fb, r.x + 173, r.y + 6,  "SUMMIT RIDGE - ALPHA BOSS", pack_rgba(164, 228, 255, 255), 1, 0);
+                    draw_text_center(fb, r.x + 173, r.y + 18, "UNLOCKED! TAP TO CHALLENGE", pack_rgba(255, 228, 128, 255), 1, 0);
+                } else {
+                    fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(24, 28, 38, 255));
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 6,  "SUMMIT RIDGE BOSS (LOCKED)", pack_rgba(160, 170, 188, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 18, "BEAT 4-STAGE TOUR TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
+                }
+                draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
+            }
+
+            draw_button(fb, BTN_LOC_BACK, "BACK", g->hover_btn == 5, pack_rgba(74, 48, 36, 255), pack_rgba(238, 192, 86, 255));
         }
     } else {
         /* Gameplay scene */
@@ -1264,7 +1509,7 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
 
         draw_ambient_fx(g, fb);
 
-        /* Draw active Sasquatches & Decoys BEHIND foreground cover! */
+        /* Draw active Sasquatches, Decoys, or Summit Ridge Boss BEHIND foreground cover! */
         if (g->state == ST_WAVE_PLAY) {
             for (i = 0; i < MAX_ENTITIES; i++) {
                 const Entity *e = &g->ents[i];
@@ -1276,6 +1521,8 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                                         (e->state == SQ_HIT && (e->hit_anim & 2)));
                 }
             }
+        } else if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY) {
+            draw_boss_sprite(fb, &g->boss);
         } else if (g->state == ST_WAVE_END) {
             if (g->wave_result == 1) {
                 draw_ranger_popup(fb, 200, g->popup_y);
@@ -1283,7 +1530,11 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                 draw_squatch_sprite(fb, 200, g->popup_y, ENT_BROWN, 99, (uint8_t)g->frame, 0, 0);
             }
         } else if (g->state == ST_GAMEOVER) {
-            draw_squatch_sprite(fb, 200, g->popup_y, ENT_BROWN, 99, (uint8_t)g->frame, 0, 0);
+            if (g->mode == MODE_BLITZ) {
+                draw_ranger_popup(fb, 200, g->popup_y);
+            } else {
+                draw_squatch_sprite(fb, 200, g->popup_y, ENT_BROWN, 99, (uint8_t)g->frame, 0, 0);
+            }
         }
 
         /* Composite true peek-a-boo foreground cover OVER sprites! */
@@ -1297,32 +1548,73 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
             }
         }
 
-        /* Round Intro / Clear / Game Over Banner Box */
-        if (g->state == ST_ROUND_INIT || g->state == ST_ROUND_END || g->state == ST_GAMEOVER) {
-            fill_rect(fb, 108, 42, 211, 68, pack_rgba(16, 20, 30, 255));
-            draw_rect_outline(fb, 108, 42, 211, 68, pack_rgba(238, 192, 86, 255));
+        /* Incoming Boss snowballs fly IN FRONT of foreground cover! */
+        if (g->state == ST_BOSS_PLAY) {
+            for (i = 0; i < MAX_SNOWBALLS; i++) {
+                if (g->snowballs[i].active) draw_snowball(fb, &g->snowballs[i]);
+            }
+        }
+
+        /* Top-center Boss HP bar */
+        if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY) {
+            draw_boss_hp_bar(g, fb);
+        }
+
+        /* Round Intro / Boss Intro / Victory / Clear / Game Over Banner Box */
+        if (g->state == ST_ROUND_INIT || g->state == ST_ROUND_END ||
+            g->state == ST_BOSS_INTRO || g->state == ST_BOSS_VICTORY || g->state == ST_GAMEOVER) {
+            fill_rect(fb, 94, 42, 239, 68, pack_rgba(16, 20, 30, 255));
+            draw_rect_outline(fb, 94, 42, 239, 68, pack_rgba(238, 192, 86, 255));
             if (g->state == ST_ROUND_INIT) {
-                snprintf(buf, sizeof(buf), "ROUND %02u", (unsigned)g->round_num);
-                draw_text_center(fb, FB_W / 2, 50, buf, pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
-                draw_text_center(fb, FB_W / 2, 72, LOC_NAME[g->cur_loc], pack_rgba(255, 255, 255, 255), 1, 0);
-                snprintf(buf, sizeof(buf), "%s  -  HIT %u OF 10", LOC_SUB[g->cur_loc], (unsigned)g->round_quota);
-                draw_text_center(fb, FB_W / 2, 88, buf, pack_rgba(176, 204, 232, 255), 1, 0);
+                if (g->mode == MODE_BLITZ) {
+                    draw_text_center(fb, FB_W / 2, 50, "60-SEC BLITZ!", pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+                    draw_text_center(fb, FB_W / 2, 72, "NONSTOP HIGH-SCORE RUSH!", pack_rgba(255, 255, 255, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 88, "CHAIN STREAKS - DODGE DECOYS", pack_rgba(176, 204, 232, 255), 1, 0);
+                } else {
+                    snprintf(buf, sizeof(buf), "ROUND %02u", (unsigned)g->round_num);
+                    draw_text_center(fb, FB_W / 2, 50, buf, pack_rgba(255, 226, 128, 255), 2, pack_rgba(0, 0, 0, 255));
+                    draw_text_center(fb, FB_W / 2, 72, LOC_NAME[g->cur_loc], pack_rgba(255, 255, 255, 255), 1, 0);
+                    snprintf(buf, sizeof(buf), "%s  -  HIT %u OF 10", LOC_SUB[g->cur_loc], (unsigned)g->round_quota);
+                    draw_text_center(fb, FB_W / 2, 88, buf, pack_rgba(176, 204, 232, 255), 1, 0);
+                }
+            } else if (g->state == ST_BOSS_INTRO) {
+                draw_text_center(fb, FB_W / 2, 50, "BOSS FINALE!", pack_rgba(255, 118, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+                draw_text_center(fb, FB_W / 2, 72, "SUMMIT RIDGE ALPHA 'SQUATCH", pack_rgba(255, 255, 255, 255), 1, 0);
+                draw_text_center(fb, FB_W / 2, 88, "15 HITS - SHOOT SNOWBALLS!", pack_rgba(164, 224, 255, 255), 1, 0);
+            } else if (g->state == ST_BOSS_VICTORY) {
+                draw_text_center(fb, FB_W / 2, 50, "BOSS DEFEATED!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
+                if (g->boss_just_unlocked) {
+                    draw_text_center(fb, FB_W / 2, 74, "SUMMIT RIDGE UNLOCKED!", pack_rgba(148, 236, 168, 255), 1, 0);
+                } else {
+                    draw_text_center(fb, FB_W / 2, 74, "MT. HOOD SUMMIT CONQUERED!", pack_rgba(164, 224, 255, 255), 1, 0);
+                }
+                snprintf(buf, sizeof(buf), "SCORE: %u", (unsigned)g->score);
+                draw_text_center(fb, FB_W / 2, 90, buf, pack_rgba(255, 255, 255, 255), 1, 0);
             } else if (g->state == ST_ROUND_END) {
                 if (g->round_hits == 10) {
                     draw_text_center(fb, FB_W / 2, 52, "PERFECT HUNT!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
                     draw_text_center(fb, FB_W / 2, 78, "BONUS +10000 PTS!", pack_rgba(255, 255, 255, 255), 1, 0);
                 } else if (g->round_hits >= g->round_quota) {
                     draw_text_center(fb, FB_W / 2, 52, "ROUND CLEAR!", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
-                    draw_text_center(fb, FB_W / 2, 78, "NEXT MT. HOOD LOCATION", pack_rgba(255, 255, 255, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 78,
+                                     ((g->round_num % 5) == 4) ? "APPROACHING SUMMIT BOSS!" : "NEXT MT. HOOD LOCATION",
+                                     pack_rgba(255, 255, 255, 255), 1, 0);
                 } else {
                     draw_text_center(fb, FB_W / 2, 52, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
                     draw_text_center(fb, FB_W / 2, 78, "'SQUATCH ESCAPED!", pack_rgba(255, 232, 224, 255), 1, 0);
                 }
             } else {
-                draw_text_center(fb, FB_W / 2, 52, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
-                snprintf(buf, sizeof(buf), "FINAL SCORE: %u", (unsigned)g->score);
-                draw_text_center(fb, FB_W / 2, 76, buf, pack_rgba(255, 255, 255, 255), 1, 0);
-                draw_text_center(fb, FB_W / 2, 92, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
+                if (g->mode == MODE_BLITZ) {
+                    draw_text_center(fb, FB_W / 2, 50, "TIME'S UP!", pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
+                    snprintf(buf, sizeof(buf), "BLITZ SCORE: %u  (%u HITS)", (unsigned)g->score, (unsigned)g->blitz_hits);
+                    draw_text_center(fb, FB_W / 2, 74, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 90, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
+                } else {
+                    draw_text_center(fb, FB_W / 2, 52, "GAME OVER", pack_rgba(255, 108, 96, 255), 2, pack_rgba(0, 0, 0, 255));
+                    snprintf(buf, sizeof(buf), "FINAL SCORE: %u", (unsigned)g->score);
+                    draw_text_center(fb, FB_W / 2, 76, buf, pack_rgba(255, 255, 255, 255), 1, 0);
+                    draw_text_center(fb, FB_W / 2, 92, "TAP OR PRESS + FOR TITLE", pack_rgba(198, 212, 232, 255), 1, 0);
+                }
             }
         }
 
@@ -1331,6 +1623,13 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         /* Subtle brief shot flash */
         if (g->muzzle_flash > 0) {
             fill_rect_blend(fb, 0, 0, FB_W, HUD_Y, 255, 248, 224, (uint8_t)(g->muzzle_flash * 26));
+        }
+
+        /* Red damage flash when hit by a Boss snowball! */
+        if (g->hurt_flash > 0) {
+            uint8_t a = (uint8_t)(g->hurt_flash * 6);
+            if (a > 120) a = 120;
+            fill_rect_blend(fb, 0, 0, FB_W, HUD_Y, 255, 42, 42, a);
         }
 
         /* Pause Overlay */
@@ -1369,7 +1668,7 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         draw_crosshair(fb, g->aim_x, g->aim_y);
     }
 
-    /* Subtle live FPS indicator when provided by platform */
+    /* Optional live FPS indicator (hidden when g->fps == 0) */
     if (g->fps > 0) {
         snprintf(buf, sizeof(buf), "%2uFPS", (unsigned)g->fps);
         draw_text(fb, 4, 4, buf, pack_rgba(200, 232, 180, 255), 1, pack_rgba(0, 0, 0, 255));
@@ -1383,14 +1682,21 @@ void gfx_render_tv_standby(uint32_t *fb) {
 
 void gfx_render_drc_status(const Game *g, uint32_t *fb) {
     int i;
-    char buf[40];
+    char buf[48];
     if (!gfx_ready) gfx_init();
 
     draw_sky_grad(fb, 0, FB_H, pack_rgba(10, 14, 24, 255), pack_rgba(18, 24, 38, 255));
     draw_rect_outline(fb, 8, 8, FB_W - 16, FB_H - 16, pack_rgba(72, 86, 110, 255));
 
     draw_text_center(fb, FB_W / 2, 20, "WII REMOTE MODE - PLAYING ON TV", pack_rgba(242, 198, 96, 255), 1, 0);
-    snprintf(buf, sizeof(buf), "ROUND %02u  -  %s", (unsigned)(g->round_num ? g->round_num : 1), LOC_NAME[g->cur_loc]);
+    if (g->mode == MODE_BLITZ) {
+        uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
+        snprintf(buf, sizeof(buf), "60S BLITZ  -  TIME %02uS  -  %s", (unsigned)sec, LOC_NAME[g->cur_loc]);
+    } else if (g->cur_loc == LOC_SUMMIT) {
+        snprintf(buf, sizeof(buf), "BOSS FINALE  -  BOSS HP %u/%u", (unsigned)g->boss.hp, (unsigned)BOSS_MAX_HP);
+    } else {
+        snprintf(buf, sizeof(buf), "ROUND %02u  -  %s", (unsigned)(g->round_num ? g->round_num : 1), LOC_NAME[g->cur_loc]);
+    }
     draw_text_center(fb, FB_W / 2, 36, buf, pack_rgba(218, 228, 242, 255), 1, 0);
 
     /* Big tactile 6-shell magazine readout */
@@ -1407,15 +1713,21 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
         }
     }
 
-    /* Score / Streak / Hits */
+    /* Score / Streak / Hearts or Hits */
     snprintf(buf, sizeof(buf), "SCORE: %07u     STREAK: X%u", (unsigned)g->score, (unsigned)game_streak_mult(g->streak));
     draw_text_center(fb, FB_W / 2, 150, buf, pack_rgba(255, 255, 255, 255), 1, 0);
-    for (i = 0; i < 10; i++) {
-        int ix = 132 + i * 16;
-        uint32_t c = (g->hits_arr[i] == 1) ? pack_rgba(248, 168, 52, 255) :
-                     ((g->hits_arr[i] == 2) ? pack_rgba(182, 54, 54, 255) : pack_rgba(116, 130, 152, 255));
-        fill_rect(fb, ix, 168, 12, 10, c);
-        draw_rect_outline(fb, ix, 168, 12, 10, pack_rgba(12, 14, 20, 255));
+    if (g->cur_loc == LOC_SUMMIT) {
+        for (i = 0; i < PLAYER_MAX_HP; i++) {
+            draw_heart_icon(fb, 182 + i * 24, 166, i < g->player_hp);
+        }
+    } else {
+        for (i = 0; i < 10; i++) {
+            int ix = 132 + i * 16;
+            uint32_t c = (g->hits_arr[i] == 1) ? pack_rgba(248, 168, 52, 255) :
+                         ((g->hits_arr[i] == 2) ? pack_rgba(182, 54, 54, 255) : pack_rgba(116, 130, 152, 255));
+            fill_rect(fb, ix, 168, 12, 10, c);
+            draw_rect_outline(fb, ix, 168, 12, 10, pack_rgba(12, 14, 20, 255));
+        }
     }
 
     /* Return-to-touch banner */
