@@ -211,6 +211,7 @@ typedef struct {
     /* Screen button layout rectangles (logical 427x240) */
     uint8_t   hover_btn;        /* Highlighted button index for Wii Remote */
     uint8_t   loc_changed;      /* Signals renderer to rebuild bg_cache/fg_layer */
+    uint8_t   fps;              /* Optional live FPS telemetry (0 = hidden) */
 } Game;
 
 /* Shared UI Button rects (logical 427x240) */

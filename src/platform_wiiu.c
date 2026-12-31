@@ -1,8 +1,12 @@
 #include <coreinit/cache.h>
 #include <coreinit/memory.h>
+#include <coreinit/time.h>
+#include <gx2/display.h>
 #include <gx2/event.h>
 #include <gx2/mem.h>
+#include <gx2/state.h>
 #include <gx2/surface.h>
+#include <gx2/swap.h>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
 #include <proc_ui/procui.h>
@@ -38,12 +42,16 @@
 #define AUDIO_BUF_SAMPLES  (AX_FRAME_SAMPLES * AUDIO_RING_FRAMES)
 #define SFX_QUEUE_MASK     15
 
+/* Fixed 60 Hz simulation step in microseconds */
+#define STEP_US            16667LL
+
 static uint32_t fb_game[FB_W * FB_H];
 static uint32_t fb_drc_status[FB_W * FB_H];
 static uint32_t fb_tv_standby[FB_W * FB_H];
 
-static GX2Surface tv_stage;
-static GX2Surface drc_stage;
+/* Double-buffered linear staging surfaces so CPU and GPU overlap without GX2DrawDone() stalls */
+static GX2Surface tv_stage[2];
+static GX2Surface drc_stage[2];
 static uint32_t *tv_xlut = NULL;
 static uint32_t *tv_ylut = NULL;
 static uint32_t *drc_xlut = NULL;
@@ -104,38 +112,40 @@ static void save_store(const SaveData *s) {
 }
 
 /* ============================================================================
- * Fast Zero-Shader GX2 Staging Surface Blitter (2x fast path + row memcpy!)
+ * Fast Zero-Shader GX2 Staging Surface Blitter (64-bit 2x fast path + row memcpy!)
  * ============================================================================ */
 
-static int init_stage_surface(GX2Surface *dst, const GX2ColorBuffer *cb, uint32_t **xlut, uint32_t **ylut) {
-    uint32_t i;
-    memset(dst, 0, sizeof(*dst));
-    dst->dim = GX2_SURFACE_DIM_TEXTURE_2D;
-    dst->width = cb->surface.width;
-    dst->height = cb->surface.height;
-    dst->depth = 1;
-    dst->mipLevels = 1;
-    dst->format = cb->surface.format;
-    dst->aa = GX2_AA_MODE1X;
-    dst->use = GX2_SURFACE_USE_TEXTURE;
-    dst->tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
-    GX2CalcSurfaceSizeAndAlignment(dst);
+static int init_stage_pair(GX2Surface dst[2], const GX2ColorBuffer *cb, uint32_t **xlut, uint32_t **ylut) {
+    uint32_t i, b;
+    for (b = 0; b < 2; b++) {
+        memset(&dst[b], 0, sizeof(dst[b]));
+        dst[b].dim = GX2_SURFACE_DIM_TEXTURE_2D;
+        dst[b].width = cb->surface.width;
+        dst[b].height = cb->surface.height;
+        dst[b].depth = 1;
+        dst[b].mipLevels = 1;
+        dst[b].format = cb->surface.format;
+        dst[b].aa = GX2_AA_MODE1X;
+        dst[b].use = GX2_SURFACE_USE_TEXTURE;
+        dst[b].tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
+        GX2CalcSurfaceSizeAndAlignment(&dst[b]);
 
-    dst->image = memalign(dst->alignment ? dst->alignment : 0x100, dst->imageSize);
-    if (!dst->image) return 0;
-    memset(dst->image, 0, dst->imageSize);
-    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, dst->image, dst->imageSize);
+        dst[b].image = memalign(dst[b].alignment ? dst[b].alignment : 0x100, dst[b].imageSize);
+        if (!dst[b].image) return 0;
+        memset(dst[b].image, 0, dst[b].imageSize);
+        GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, dst[b].image, dst[b].imageSize);
+    }
 
-    *xlut = (uint32_t *)malloc(dst->width * sizeof(uint32_t));
-    *ylut = (uint32_t *)malloc(dst->height * sizeof(uint32_t));
+    *xlut = (uint32_t *)malloc(dst[0].width * sizeof(uint32_t));
+    *ylut = (uint32_t *)malloc(dst[0].height * sizeof(uint32_t));
     if (!*xlut || !*ylut) return 0;
 
-    for (i = 0; i < dst->width; i++)  (*xlut)[i] = (i * FB_W) / dst->width;
-    for (i = 0; i < dst->height; i++) (*ylut)[i] = (i * FB_H) / dst->height;
+    for (i = 0; i < dst[0].width; i++)  (*xlut)[i] = (i * FB_W) / dst[0].width;
+    for (i = 0; i < dst[0].height; i++) (*ylut)[i] = (i * FB_H) / dst[0].height;
     return 1;
 }
 
-/* Specialized exact 2x2 nearest-neighbor blitter for 427x240 -> 854x480 DRC */
+/* Specialized exact 2x2 nearest-neighbor blitter for 427x240 -> 854x480 DRC using 64-bit stores */
 static void blit_2x_854x480(GX2Surface *dst, const uint32_t *src) {
     uint32_t *pixels = (uint32_t *)dst->image;
     const uint32_t pitch = dst->pitch;
@@ -146,12 +156,10 @@ static void blit_2x_854x480(GX2Surface *dst, const uint32_t *src) {
         const uint32_t *srow = &src[sy * FB_W];
         uint32_t *drow0 = &pixels[(sy * 2) * pitch];
         uint32_t *drow1 = drow0 + pitch;
-        uint32_t *dp = drow0;
+        uint64_t *dp64 = (uint64_t *)drow0;
         for (sx = 0; sx < FB_W; sx++) {
-            uint32_t c = srow[sx];
-            dp[0] = c;
-            dp[1] = c;
-            dp += 2;
+            uint64_t c = (uint64_t)srow[sx];
+            dp64[sx] = (c << 32) | c;
         }
         memcpy(drow1, drow0, row_bytes);
     }
@@ -160,7 +168,7 @@ static void blit_2x_854x480(GX2Surface *dst, const uint32_t *src) {
 
 /* Row-duplicated blitter: scales each of the 240 source rows ONCE, then memcpy's repeats */
 static void blit_to_stage(GX2Surface *dst, const uint32_t *src, const uint32_t *xlut, const uint32_t *ylut) {
-    if (dst->width == FB_W * 2 && dst->height == FB_H * 2) {
+    if (dst->width == FB_W * 2 && dst->height == FB_H * 2 && (dst->pitch & 1u) == 0) {
         blit_2x_854x480(dst, src);
         return;
     }
@@ -353,8 +361,8 @@ int main(int argc, char **argv) {
     GX2ColorBuffer *tv_cb  = WHBGfxGetTVColourBuffer();
     GX2ColorBuffer *drc_cb = WHBGfxGetDRCColourBuffer();
 
-    if (!init_stage_surface(&tv_stage, tv_cb, &tv_xlut, &tv_ylut) ||
-        !init_stage_surface(&drc_stage, drc_cb, &drc_xlut, &drc_ylut)) {
+    if (!init_stage_pair(tv_stage, tv_cb, &tv_xlut, &tv_ylut) ||
+        !init_stage_pair(drc_stage, drc_cb, &drc_xlut, &drc_ylut)) {
         audio_wiiu_shutdown();
         KPADShutdown();
         WHBGfxShutdown();
@@ -362,9 +370,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Pre-render static quiet TV standby screen once */
+    /* Pre-render static quiet TV standby screen once into slot 0 */
     gfx_render_tv_standby(fb_tv_standby);
-    blit_to_stage(&tv_stage, fb_tv_standby, tv_xlut, tv_ylut);
+    blit_to_stage(&tv_stage[0], fb_tv_standby, tv_xlut, tv_ylut);
 
     SaveData loaded;
     save_load(&loaded);
@@ -374,21 +382,44 @@ int main(int argc, char **argv) {
     uint8_t prev_touch = 0;
     float prev_wii_x = 0.0f, prev_wii_y = 0.0f;
     InputMode last_mode = INPUT_TOUCH;
+    int tv_slot = 0;
+    int drc_slot = 0;
     int tv_stage_dirty = 0;
     int tv_cb_dirty = 1;
     int drc_cb_dirty = 1;
     uint32_t last_drc_hash = 0;
     int drc_hash_valid = 0;
 
+    /* Real-time 60 Hz fixed-timestep clock + live FPS meter */
+    OSTime last_time = OSGetSystemTime();
+    OSTime fps_time = last_time;
+    int64_t accum_us = STEP_US;
+    uint32_t fps_frames = 0;
+    g.fps = 60;
+
     while (WHBProcIsRunning()) {
-        InputFrame in;
-        memset(&in, 0, sizeof(in));
+        OSTime now = OSGetSystemTime();
+        int64_t dt_us = OSTicksToMicroseconds(now - last_time);
+        last_time = now;
+        if (dt_us < 0 || dt_us > 100000) dt_us = STEP_US;
+        accum_us += dt_us;
+
+        fps_frames++;
+        if (OSTicksToMicroseconds(now - fps_time) >= 1000000LL) {
+            g.fps = (uint8_t)(fps_frames > 99 ? 99 : fps_frames);
+            fps_frames = 0;
+            fps_time = now;
+        }
 
         if (g_proc_reacquired) {
             g_proc_reacquired = 0;
             tv_cb_dirty = 1;
             drc_cb_dirty = 1;
+            accum_us = STEP_US;
         }
+
+        InputFrame in;
+        memset(&in, 0, sizeof(in));
 
         /* 1. Read Wii U GamePad (VPAD) with official calibration to 854x480 */
         VPADStatus vpad;
@@ -446,8 +477,27 @@ int main(int argc, char **argv) {
             if (kpad.trigger & WPAD_BUTTON_PLUS) in.wii_pause = 1;
         }
 
-        /* 3. Step game engine & feed lock-free audio state to AX callback */
-        game_step(&g, &in);
+        /* 3. Step game engine at exact real-time 60 Hz (max 4 substeps/frame) */
+        int steps = 0;
+        while (accum_us >= STEP_US && steps < 4) {
+            game_step(&g, &in);
+            /* Consume rising-edge triggers on the first substep only */
+            in.pressed = 0;
+            in.reload_pressed = 0;
+            in.pause_pressed = 0;
+            in.wii_fire = 0;
+            in.wii_reload = 0;
+            in.wii_pause = 0;
+            in.wii_activity = 0;
+            accum_us -= STEP_US;
+            steps++;
+        }
+        if (steps == 0) {
+            /* Always advance at least 1 step if near VSync boundary */
+            game_step(&g, &in);
+            if (accum_us > 0) accum_us = 0;
+        }
+
         g_cmd_music = g.music_track;
         g_cmd_amb_loc = (uint8_t)g.cur_loc;
         g_cmd_amb_on = (g.state == ST_WAVE_PLAY) ? 1 : 0;
@@ -480,7 +530,7 @@ int main(int argc, char **argv) {
             g.save_dirty = 0;
         }
 
-        /* 6. Dual-screen rendering with dirty tracking */
+        /* 6. Dual-screen rendering into alternating double-buffered staging surfaces */
         if (g.input_mode != last_mode) {
             last_mode = g.input_mode;
             tv_stage_dirty = 1;
@@ -489,51 +539,61 @@ int main(int argc, char **argv) {
             drc_hash_valid = 0;
         }
         if (g.input_mode == INPUT_TOUCH) {
+            drc_slot ^= 1;
             gfx_render_game(&g, fb_game);
-            blit_to_stage(&drc_stage, fb_game, drc_xlut, drc_ylut);
+            blit_to_stage(&drc_stage[drc_slot], fb_game, drc_xlut, drc_ylut);
             drc_cb_dirty = 1;
             if (tv_stage_dirty) {
-                blit_to_stage(&tv_stage, fb_tv_standby, tv_xlut, tv_ylut);
+                tv_slot ^= 1;
+                blit_to_stage(&tv_stage[tv_slot], fb_tv_standby, tv_xlut, tv_ylut);
                 tv_stage_dirty = 0;
                 tv_cb_dirty = 1;
             }
         } else {
+            tv_slot ^= 1;
             gfx_render_game(&g, fb_game);
-            blit_to_stage(&tv_stage, fb_game, tv_xlut, tv_ylut);
+            blit_to_stage(&tv_stage[tv_slot], fb_game, tv_xlut, tv_ylut);
             tv_cb_dirty = 1;
             uint32_t h = drc_status_hash(&g);
             if (!drc_hash_valid || h != last_drc_hash) {
+                drc_slot ^= 1;
                 gfx_render_drc_status(&g, fb_drc_status);
-                blit_to_stage(&drc_stage, fb_drc_status, drc_xlut, drc_ylut);
+                blit_to_stage(&drc_stage[drc_slot], fb_drc_status, drc_xlut, drc_ylut);
                 last_drc_hash = h;
                 drc_hash_valid = 1;
                 drc_cb_dirty = 1;
             }
         }
 
-        /* Copy only dirty staging surfaces to MEM1 color buffers, present both cleanly */
-        WHBGfxBeginRender();
-        WHBGfxBeginRenderTV();
+        /* Pipelined GX2 present: NO GX2DrawDone() stall — CPU & GPU overlap cleanly! */
         if (tv_cb_dirty) {
-            GX2CopySurface(&tv_stage, 0, 0, &tv_cb->surface, 0, 0);
+            GX2CopySurface(&tv_stage[tv_slot], 0, 0, &tv_cb->surface, 0, 0);
             tv_cb_dirty = 0;
         }
-        WHBGfxFinishRenderTV();
-        WHBGfxBeginRenderDRC();
+        GX2CopyColorBufferToScanBuffer(tv_cb, GX2_SCAN_TARGET_TV);
+
         if (drc_cb_dirty) {
-            GX2CopySurface(&drc_stage, 0, 0, &drc_cb->surface, 0, 0);
+            GX2CopySurface(&drc_stage[drc_slot], 0, 0, &drc_cb->surface, 0, 0);
             drc_cb_dirty = 0;
         }
-        WHBGfxFinishRenderDRC();
-        WHBGfxFinishRender();
+        GX2CopyColorBufferToScanBuffer(drc_cb, GX2_SCAN_TARGET_DRC);
+
+        GX2SwapScanBuffers();
+        GX2Flush();
+        GX2SetTVEnable(TRUE);
+        GX2SetDRCEnable(TRUE);
+        GX2WaitForFlip();
     }
 
     /* Clean shutdown: stop motors immediately so nothing stays stuck vibrating! */
     VPADStopMotor(VPAD_CHAN_0);
     WPADControlMotor(WPAD_CHAN_0, FALSE);
     audio_wiiu_shutdown();
-    if (tv_stage.image) free(tv_stage.image);
-    if (drc_stage.image) free(drc_stage.image);
+    GX2DrawDone();
+    if (tv_stage[0].image) free(tv_stage[0].image);
+    if (tv_stage[1].image) free(tv_stage[1].image);
+    if (drc_stage[0].image) free(drc_stage[0].image);
+    if (drc_stage[1].image) free(drc_stage[1].image);
     free(tv_xlut); free(tv_ylut);
     free(drc_xlut); free(drc_ylut);
     KPADShutdown();

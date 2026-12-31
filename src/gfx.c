@@ -28,10 +28,13 @@ static inline uint32_t lerp_rgb(uint32_t c0, uint32_t c1, float t) {
 }
 
 static inline uint32_t blend_alpha(uint32_t dst, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    int dr = (int)((dst >> 24) & 0xFF), dg = (int)((dst >> 16) & 0xFF), db = (int)((dst >> 8) & 0xFF);
-    uint8_t or_ = (uint8_t)((r * a + dr * (255 - a)) / 255);
-    uint8_t og_ = (uint8_t)((g * a + dg * (255 - a)) / 255);
-    uint8_t ob_ = (uint8_t)((b * a + db * (255 - a)) / 255);
+    uint32_t dr = (dst >> 24) & 0xFFu;
+    uint32_t dg = (dst >> 16) & 0xFFu;
+    uint32_t db = (dst >> 8) & 0xFFu;
+    uint32_t ia = 256u - (uint32_t)a;
+    uint8_t or_ = (uint8_t)(((uint32_t)r * a + dr * ia) >> 8);
+    uint8_t og_ = (uint8_t)(((uint32_t)g * a + dg * ia) >> 8);
+    uint8_t ob_ = (uint8_t)(((uint32_t)b * a + db * ia) >> 8);
     return pack_rgba(or_, og_, ob_, 255);
 }
 
@@ -1364,6 +1367,12 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
     /* Wii Remote IR aiming crosshair */
     if (g->input_mode == INPUT_WIIMOTE && g->aim_visible) {
         draw_crosshair(fb, g->aim_x, g->aim_y);
+    }
+
+    /* Subtle live FPS indicator when provided by platform */
+    if (g->fps > 0) {
+        snprintf(buf, sizeof(buf), "%2uFPS", (unsigned)g->fps);
+        draw_text(fb, 4, 4, buf, pack_rgba(200, 232, 180, 255), 1, pack_rgba(0, 0, 0, 255));
     }
 }
 
