@@ -24,6 +24,7 @@ typedef enum {
     ST_TITLE = 0,
     ST_LOC_SELECT,
     ST_STORY,               /* Comic story card cutscene (intro, beats, ending) */
+    ST_CUTSCENE,            /* Animated 16-bit getaway cutscene (Hole 18 GEM e4 escape) */
     ST_ROUND_INIT,
     ST_WAVE_PLAY,
     ST_WAVE_END,
@@ -349,7 +350,9 @@ typedef struct {
     /* Storyline cutscenes & Bonus Stages (Charlie's Bar / Huckleberry Clay Shoot) */
     uint8_t   story_id;            /* StoryId */
     uint8_t   story_guard;         /* Brief input lock so stray fire won't skip card */
-    uint8_t   bonus_stage_id;      /* 0=Charlie's Bar Beer Heist, 1=Huckleberry Clay Shoot */
+    uint16_t  cut_timer;           /* Animated getaway cutscene frame counter */
+    uint8_t   cut_guard;           /* Brief input lock before cutscene can be skipped */
+    uint8_t   bonus_stage_id;      /* 0=Pub 26, 1=Charlie's Bar, 2=Huckleberry Clay Shoot */
     uint16_t  bonus_timer;         /* Counts down from BONUS_STAGE_FRAMES to 0 */
     uint8_t   bonus_last_sec;
     uint16_t  bonus_saved;         /* Beers saved / clays hit */

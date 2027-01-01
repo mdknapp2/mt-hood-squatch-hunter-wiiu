@@ -538,7 +538,7 @@ int main(int argc, char **argv) {
 
         g_cmd_music = g.music_track;
         g_cmd_amb_loc = (uint8_t)g.cur_loc;
-        g_cmd_amb_on = (g.state == ST_WAVE_PLAY || g.state == ST_BONUS_PLAY || g.state == ST_BOSS_INTRO || g.state == ST_BOSS_PLAY) ? 1 : 0;
+        g_cmd_amb_on = (g.state == ST_CUTSCENE || g.state == ST_WAVE_PLAY || g.state == ST_BONUS_PLAY || g.state == ST_BOSS_INTRO || g.state == ST_BOSS_PLAY) ? 1 : 0;
         g_cmd_muted = g.muted;
         uint8_t sfx_id;
         while ((sfx_id = game_pop_sfx(&g)) != SFX_NONE) {
@@ -580,7 +580,7 @@ int main(int argc, char **argv) {
         const GX2Texture *drc_tex;
         if (g.num_players == 2) {
             tv_tex = &tex_game[game_slot];
-            int in_menu = (g.state == ST_TITLE || g.state == ST_LOC_SELECT || g.state == ST_STORY);
+            int in_menu = (g.state == ST_TITLE || g.state == ST_LOC_SELECT || g.state == ST_STORY || g.state == ST_CUTSCENE);
             if (in_menu || g.p2_setup == P2_SETUP_GAMEPAD_WIIMOTE) {
                 drc_tex = &tex_game[game_slot];
             } else {

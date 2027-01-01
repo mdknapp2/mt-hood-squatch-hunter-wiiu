@@ -288,6 +288,24 @@ static void enter_story(Game *g, StoryId sid) {
     push_sfx(g, SFX_BLIP);
 }
 
+static void enter_getaway_cutscene(Game *g) {
+    g->state = ST_CUTSCENE;
+    g->cur_loc = LOC_RESORT;
+    g->loc_changed = 1;
+    g->cut_timer = 0;
+    g->cut_guard = 25;
+    g->music_track = 3;
+    g->sky_warn = 0;
+    g->hurt_flash = 0;
+    memset(g->ents, 0, sizeof(g->ents));
+    memset(g->snowballs, 0, sizeof(g->snowballs));
+    memset(g->bonuses, 0, sizeof(g->bonuses));
+    memset(g->heist, 0, sizeof(g->heist));
+    memset(g->parts, 0, sizeof(g->parts));
+    memset(g->ripples, 0, sizeof(g->ripples));
+    memset(g->popups, 0, sizeof(g->popups));
+}
+
 static void enter_bonus_stage(Game *g, uint8_t stage_id) {
     int i;
     g->bonus_stage_id = stage_id;
@@ -1781,7 +1799,7 @@ void game_step(Game *g, const InputFrame *in) {
             g->p[1].aim_y = in->wii[1].y;
 
             /* Allow switching P1 to GamePad mid-game by tapping the 2P Dashboard button */
-            int in_drc_dash = (g->state != ST_TITLE && g->state != ST_LOC_SELECT && g->state != ST_STORY);
+            int in_drc_dash = (g->state != ST_TITLE && g->state != ST_LOC_SELECT && g->state != ST_STORY && g->state != ST_CUTSCENE);
             if (in_drc_dash && in->pressed && pt_in_rect(in->x, in->y, BTN_DRC_SWITCH_P1)) {
                 g->p2_prefer_gamepad = 1;
                 g->p[0].touch_debounce = 8;
@@ -1842,7 +1860,7 @@ void game_step(Game *g, const InputFrame *in) {
     } else if (g->num_players == 2 && act[1].fire) {
         menu_fire = 1; menu_x = act[1].x; menu_y = act[1].y; menu_owner = 1;
     } else if (g->num_players == 2 && g->p2_setup == P2_SETUP_DUAL_WIIMOTE &&
-               (g->state == ST_TITLE || g->state == ST_LOC_SELECT || g->state == ST_STORY) &&
+               (g->state == ST_TITLE || g->state == ST_LOC_SELECT || g->state == ST_STORY || g->state == ST_CUTSCENE) &&
                in->pressed && g->p[0].touch_debounce == 0) {
         menu_fire = 1; menu_x = in->x; menu_y = in->y; menu_owner = 0;
         g->p[0].touch_debounce = 5;
@@ -2042,11 +2060,7 @@ void game_step(Game *g, const InputFrame *in) {
                 push_sfx(g, SFX_BLIP);
                 switch ((StoryId)g->story_id) {
                     case STORY_INTRO:
-                        g->cur_loc = LOC_RESORT;
-                        g->loc_changed = 1;
-                        g->music_track = 0;
-                        g->state = ST_ROUND_INIT;
-                        g->state_timer = 0;
+                        enter_getaway_cutscene(g);
                         break;
                     case STORY_PUB26:
                         enter_bonus_stage(g, BONUS_STAGE_PUB26);
@@ -2093,6 +2107,38 @@ void game_step(Game *g, const InputFrame *in) {
                         enter_title(g);
                         break;
                 }
+            }
+            break;
+
+        case ST_CUTSCENE:
+            g->cut_timer++;
+            if (g->cut_guard > 0) g->cut_guard--;
+            if (g->cut_timer == 22) {
+                push_sfx(g, SFX_LAUGH);
+            } else if (g->cut_timer == 55) {
+                push_sfx(g, SFX_BONUS);
+                spawn_burst(g, 106, 156, 0xE8E2C8FFu, 0x62C452FFu, 14);
+            } else if (g->cut_timer >= 58 && g->cut_timer <= 245 && (g->cut_timer % 4) == 0) {
+                float u = (float)(g->cut_timer - 55);
+                int cx = 96 + (int)(0.55f * u + 0.0085f * u * u);
+                if (cx < FB_W + 10) {
+                    spawn_burst(g, (int16_t)(cx + 12), 156, 0xEDE6CEFFu, 0x5EC050FFu, 4);
+                }
+            }
+            if (g->cut_timer == 145) {
+                push_sfx(g, SFX_LAUGH);
+            } else if (g->cut_timer == 245) {
+                push_sfx(g, SFX_CLEAR);
+            }
+            if (g->cut_timer >= 305 || (g->cut_guard == 0 && (menu_fire || any_pause))) {
+                if (g->cut_timer < 305) push_sfx(g, SFX_BLIP);
+                memset(g->parts, 0, sizeof(g->parts));
+                memset(g->ripples, 0, sizeof(g->ripples));
+                g->cur_loc = LOC_RESORT;
+                g->loc_changed = 1;
+                g->music_track = 0;
+                g->state = ST_ROUND_INIT;
+                g->state_timer = 0;
             }
             break;
 

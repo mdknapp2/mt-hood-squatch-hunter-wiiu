@@ -1950,61 +1950,183 @@ static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame
     }
 }
 
-static void draw_golf_cart(uint32_t *fb, int x, int y) {
-    uint32_t outline = pack_rgba(22, 26, 30, 255);
-    uint32_t canopy  = pack_rgba(246, 242, 228, 255);
-    uint32_t trim    = pack_rgba(236, 192, 86, 255);
-    uint32_t body    = pack_rgba(32, 98, 54, 255);
-    uint32_t body_hi = pack_rgba(52, 134, 72, 255);
-    uint32_t seat    = pack_rgba(196, 152, 98, 255);
-    uint32_t post    = pack_rgba(198, 206, 214, 255);
-    uint32_t tire    = pack_rgba(26, 28, 32, 255);
-    uint32_t hub     = pack_rgba(194, 204, 216, 255);
+static void draw_gem_e4(uint32_t *fb, int x, int y, uint32_t wheel_phase,
+                        int headlights_on, int with_squatch, uint32_t sq_frame) {
+    uint32_t outline   = pack_rgba(22, 26, 32, 255);
+    uint32_t red       = pack_rgba(214, 38, 38, 255);
+    uint32_t red_hi    = pack_rgba(244, 78, 72, 255);
+    uint32_t red_shd   = pack_rgba(142, 20, 24, 255);
+    uint32_t white     = pack_rgba(246, 248, 252, 255);
+    uint32_t white_shd = pack_rgba(206, 214, 226, 255);
+    uint32_t bumper    = pack_rgba(28, 30, 36, 255);
+    uint32_t hub       = pack_rgba(210, 218, 228, 255);
+    uint32_t trim      = pack_rgba(236, 192, 86, 255);
 
-    /* Mini red/white golf bag + peeking clubheads on the rear rack */
-    fill_rect(fb, x + 2, y + 6, 1, 5, pack_rgba(206, 216, 226, 255));
-    fill_rect(fb, x + 4, y + 5, 1, 6, pack_rgba(206, 216, 226, 255));
-    fill_rect(fb, x + 6, y + 7, 1, 4, trim);
-    fill_rect(fb, x + 1, y + 10, 7, 13, pack_rgba(204, 46, 44, 255));
-    fill_rect(fb, x + 2, y + 11, 5, 4, canopy);
-    draw_rect_outline(fb, x + 1, y + 10, 7, 13, outline);
+    /* Rear mini golf bag rack + mounting brackets (x+0..8, y+11..24) */
+    fill_rect(fb, x + 5, y + 15, 5, 2, outline);
+    fill_rect(fb, x + 5, y + 21, 3, 2, outline);
+    fill_rect(fb, x + 2, y + 7, 1, 5, hub);
+    fill_rect(fb, x + 4, y + 6, 1, 6, hub);
+    fill_rect(fb, x + 5, y + 8, 1, 4, trim);
+    fill_rect(fb, x + 0, y + 11, 6, 13, red);
+    fill_rect(fb, x + 1, y + 12, 4, 4, white);
+    draw_rect_outline(fb, x + 0, y + 11, 6, 13, outline);
 
-    /* Cream canopy roof with gold trim */
-    fill_rect(fb, x + 6, y, 36, 4, canopy);
-    fill_rect(fb, x + 6, y + 3, 36, 1, trim);
-    draw_rect_outline(fb, x + 6, y, 36, 4, outline);
+    /* Two rows of white vinyl bench seats (classic 4-passenger e4) */
+    fill_rect(fb, x + 13, y + 11, 4, 9, white_shd);   /* rear backrest */
+    fill_rect(fb, x + 13, y + 11, 3, 8, white);
+    draw_rect_outline(fb, x + 13, y + 11, 4, 9, outline);
+    fill_rect(fb, x + 13, y + 16, 13, 4, white);      /* rear cushion */
+    draw_rect_outline(fb, x + 13, y + 16, 13, 4, outline);
 
-    /* Rear support post & front windshield frame + light glass glint */
-    fill_rect(fb, x + 10, y + 4, 2, 15, post);
-    fill_rect_blend(fb, x + 36, y + 5, 3, 13, 176, 226, 255, 90);
-    fill_rect(fb, x + 38, y + 4, 2, 15, post);
+    fill_rect(fb, x + 33, y + 11, 4, 9, white_shd);   /* front backrest */
+    fill_rect(fb, x + 33, y + 11, 3, 8, white);
+    draw_rect_outline(fb, x + 33, y + 11, 4, 9, outline);
+    fill_rect(fb, x + 33, y + 16, 12, 4, white);      /* front cushion */
+    draw_rect_outline(fb, x + 33, y + 16, 12, 4, outline);
 
-    /* Tan seat cushion & steering column/wheel */
-    fill_rect(fb, x + 13, y + 15, 14, 5, seat);
-    draw_rect_outline(fb, x + 13, y + 15, 14, 5, outline);
-    fill_rect(fb, x + 35, y + 13, 2, 6, outline);
-    fill_rect(fb, x + 33, y + 12, 4, 2, outline);
+    /* Seated 'Squatch driver inside cab (10 rows, no legs poking beneath body!) */
+    if (with_squatch) {
+        static const char *const DRIVER_IDLE[10] = {
+            "....111111....",
+            "...12222221...",
+            "..122333221...",
+            "..121111121...",
+            "..121411421...",
+            "..124444421...",
+            "..122411421...",
+            ".11222222211..",
+            ".122222222221.",
+            ".122222222221.",
+        };
+        static const char *const DRIVER_WAVE[10] = {
+            "....111111.11.",
+            "...12222221141",
+            "..122333221221",
+            "..12111112121.",
+            "..12141142121.",
+            "..12444442221.",
+            "..1224114221..",
+            ".1122222221...",
+            ".12222222221..",
+            ".12222222221..",
+        };
+        uint32_t pal[10] = {0};
+        pal[1] = pack_rgba(32, 18, 12, 255);
+        pal[2] = pack_rgba(116, 68, 38, 255);
+        pal[3] = pack_rgba(156, 98, 56, 255);
+        pal[4] = pack_rgba(214, 166, 124, 255);
+        draw_grid_sprite(fb, x + 28, y + 3,
+                         ((sq_frame >> 3) & 1u) ? DRIVER_WAVE : DRIVER_IDLE,
+                         10, 14, 2, 0, pal);
+    }
 
-    /* Forest-green golf cart body with cream bumpers & headlight */
-    fill_rect(fb, x + 6, y + 19, 44, 11, body);
-    fill_rect(fb, x + 7, y + 20, 42, 2, body_hi);
-    draw_rect_outline(fb, x + 6, y + 19, 44, 11, outline);
-    fill_rect(fb, x + 5, y + 27, 3, 3, canopy);   /* rear bumper */
-    fill_rect(fb, x + 48, y + 27, 4, 3, canopy);  /* front bumper */
-    fill_rect(fb, x + 48, y + 21, 3, 3, pack_rgba(255, 240, 156, 255)); /* headlight */
+    /* Iconic curved white GEM e4 canopy roof & arched roll cage pillars */
+    fill_rect(fb, x + 16, y, 30, 1, outline);
+    fill_rect(fb, x + 13, y + 1, 36, 3, white);
+    fill_rect(fb, x + 15, y + 1, 32, 1, white);
+    fill_rect(fb, x + 16, y + 1, 30, 1, white);
+    fill_rect(fb, x + 12, y + 2, 1, 2, outline);
+    fill_rect(fb, x + 49, y + 2, 1, 2, outline);
+    fill_rect(fb, x + 13, y + 3, 36, 1, red); /* subtle red roof stripe accent */
+    fill_rect(fb, x + 13, y + 4, 36, 1, outline);
 
-    /* Crisp 1x gold "KNAPP" lettering on the side panel */
-    draw_text(fb, x + 13, y + 21, "KNAPP", pack_rgba(255, 228, 128, 255), 1, pack_rgba(14, 38, 22, 255));
+    /* Sloped white rear C-pillar */
+    for (int i = 0; i <= 16; i++) {
+        int px = x + 13 - (i * 5) / 16;
+        int py = y + 3 + i;
+        put_px(fb, px - 1, py, outline);
+        fill_rect(fb, px, py, 3, 1, white);
+        put_px(fb, px + 3, py, outline);
+    }
+    /* Center white B-pillar dividing rear & front seats */
+    fill_rect(fb, x + 30, y + 4, 1, 16, outline);
+    fill_rect(fb, x + 31, y + 4, 2, 16, white);
+    fill_rect(fb, x + 33, y + 4, 1, 16, outline);
 
-    /* Chunky dark tires with silver hubs (pixel-rounded radius 4) */
+    /* Raked icy-blue tinted windshield + steering column/wheel */
+    for (int i = 0; i <= 14; i++) {
+        int gx = x + 47 + (i * 9) / 14;
+        int gy = y + 4 + i;
+        fill_rect_blend(fb, gx - 2, gy, 3, 1, 176, 228, 255, 115);
+    }
+    fill_rect(fb, x + 49, y + 13, 2, 7, outline);
+    fill_rect(fb, x + 47, y + 12, 5, 2, outline);
+
+    /* Swept-back white front A-pillar */
+    for (int i = 0; i <= 16; i++) {
+        int px = x + 47 + (i * 10) / 16;
+        int py = y + 3 + i;
+        put_px(fb, px - 1, py, outline);
+        fill_rect(fb, px, py, 3, 1, white);
+        put_px(fb, px + 3, py, outline);
+    }
+
+    /* Two-tone red-and-white lower GEM e4 body (y+19..32) */
+    /* Sloped cherry-red front hood / nose (x+55..70) */
+    for (int col = 0; col <= 14; col++) {
+        int hx = x + 55 + col;
+        int top = y + 18 + (col * 5) / 14;
+        put_px(fb, hx, top - 1, outline);
+        put_px(fb, hx, top, red_hi);
+        fill_rect(fb, hx, top + 1, 1, (y + 31) - (top + 1), red);
+    }
+    /* Crisp white upper beltline trim */
+    fill_rect(fb, x + 6, y + 20, 50, 2, white);
+    fill_rect(fb, x + 6, y + 19, 50, 1, outline);
+    /* Cherry-red main side panel & deep-red lower rocker shadow */
+    fill_rect(fb, x + 6, y + 22, 63, 9, red);
+    fill_rect(fb, x + 6, y + 29, 63, 2, red_shd);
+    fill_rect(fb, x + 6, y + 31, 63, 1, outline);
+    fill_rect(fb, x + 6, y + 20, 1, 12, outline);
+    fill_rect(fb, x + 69, y + 23, 1, 8, outline);
+
+    /* Black wrap-around front/rear bumpers */
+    fill_rect(fb, x + 4, y + 27, 4, 4, bumper);
+    fill_rect(fb, x + 68, y + 27, 4, 4, bumper);
+
+    /* Rear taillight, front amber corner blinker & round headlight */
+    fill_rect(fb, x + 6, y + 22, 2, 3, red_hi);
+    fill_rect(fb, x + 66, y + 27, 2, 2, pack_rgba(255, 168, 48, 255));
+    fill_rect(fb, x + 66, y + 23, 4, 4, headlights_on
+              ? pack_rgba(255, 246, 168, 255) : pack_rgba(214, 218, 206, 255));
+    draw_rect_outline(fb, x + 66, y + 23, 4, 4, outline);
+
+    /* Forward translucent headlight beam cone when headlights are on */
+    if (headlights_on) {
+        for (int dx = 1; dx <= 28; dx++) {
+            int spread = 2 + dx / 3;
+            uint8_t a = (uint8_t)(68 - dx * 2);
+            fill_rect_blend(fb, x + 69 + dx, y + 25 - spread / 2, 1, spread, 255, 246, 178, a);
+        }
+    }
+
+    /* Crisp white "KNAPP" lettering centered cleanly between the wheel wells */
+    draw_text(fb, x + 22, y + 23, "KNAPP", white, 1, red_shd);
+
+    /* Two 12-inch tires with spinning 4-spoke silver alloy wheels (radius 5) */
+    int diag = (int)((wheel_phase / 2u) & 1u);
     for (int w = 0; w < 2; w++) {
-        int wx = x + (w == 0 ? 15 : 41);
-        int wy = y + 30;
-        fill_rect(fb, wx - 2, wy - 4, 5, 9, tire);
-        fill_rect(fb, wx - 4, wy - 2, 9, 5, tire);
-        fill_rect(fb, wx - 3, wy - 3, 7, 7, tire);
-        fill_rect(fb, wx - 1, wy - 2, 3, 5, hub);
-        fill_rect(fb, wx - 2, wy - 1, 5, 3, hub);
+        int wx = x + (w == 0 ? 15 : 57);
+        int wy = y + 32;
+        fill_rect(fb, wx - 2, wy - 5, 5, 11, bumper);
+        fill_rect(fb, wx - 5, wy - 2, 11, 5, bumper);
+        fill_rect(fb, wx - 4, wy - 3, 9, 7, bumper);
+        fill_rect(fb, wx - 3, wy - 4, 7, 9, bumper);
+        /* Silver rim ring + hub */
+        fill_rect(fb, wx - 2, wy - 2, 5, 5, hub);
+        put_px(fb, wx, wy, outline);
+        if (diag) {
+            put_px(fb, wx - 2, wy - 2, bumper);
+            put_px(fb, wx + 2, wy - 2, bumper);
+            put_px(fb, wx - 2, wy + 2, bumper);
+            put_px(fb, wx + 2, wy + 2, bumper);
+        } else {
+            put_px(fb, wx, wy - 2, bumper);
+            put_px(fb, wx, wy + 2, bumper);
+            put_px(fb, wx - 2, wy, bumper);
+            put_px(fb, wx + 2, wy, bumper);
+        }
     }
 }
 
@@ -2021,11 +2143,11 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
     static const StoryCardInfo STORIES[NUM_STORIES] = {
         { "PROLOGUE",  "WELCHES FAIRWAY HEIST",
           "HOLE 18 AT MT. HOOD RESORT!",
-          "A 'SQUATCH JUMPED IN & STOLE",
-          "THE KNAPP'S GOLF CART!",
+          "A 'SQUATCH SWIPED THE KNAPP'S",
+          "RED & WHITE GEM E4 GOLF CART!",
           LOC_RESORT, 0 },
         { "BONUS 1",   "PUB 26 PATIO HEIST",
-          "HE PARKED THE CART AT PUB 26",
+          "HE PARKED THE GEM E4 AT PUB 26",
           "AND WENT FOR THE COLD PINTS!",
           "SAVE THE BEER! SPARE STAFF!",
           LOC_PUB26, 1 },
@@ -2062,10 +2184,10 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
         { "FINALE",    "SUMMIT SHOWDOWN",
           "TOP OF MT. HOOD! BLIZZARD!",
           "THE ALPHA 'SQUATCH HAS THE",
-          "GOLF CART! SHOOT SNOWBALLS!",
+          "GEM E4! SHOOT SNOWBALLS!",
           LOC_SUMMIT, 0 },
         { "EPILOGUE",  "LEGEND OF MT. HOOD",
-          "KNAPP'S GOLF CART IS SAVED!",
+          "KNAPP'S GEM E4 IS BACK HOME!",
           "DRINKS ON US AT CHARLIE'S!",
           "WAIT... WHO TOOK THE KEYS?",
           LOC_CHARLIES, 1 },
@@ -2103,11 +2225,10 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
         draw_squatch_sprite(fb, px + 56, py + 58, ENT_BROWN, SQ_ROAM, (uint8_t)g->frame, 0, 0);
         draw_beer_mug(fb, px + 84, py + 62);
     } else if (sid == STORY_INTRO) {
-        draw_squatch_sprite(fb, px + 56, py + 58, ENT_BROWN, SQ_ROAM, (uint8_t)g->frame, 0, 0);
-        draw_golf_cart(fb, px + 44, py + 64);
+        draw_gem_e4(fb, px + 37, py + 62 + (int)((g->frame >> 3) & 1u), 0, 1, 1, g->frame);
     } else if (sid == STORY_SUMMIT) {
-        draw_boss_sprite(fb, &(Boss){ .x = (int16_t)(px + 26), .y = (int16_t)(py + 44), .dir = 0, .state = BOSS_ST_WINDUP });
-        draw_golf_cart(fb, px + 84, py + 76);
+        draw_boss_sprite(fb, &(Boss){ .x = (int16_t)(px + 12), .y = (int16_t)(py + 44), .dir = 0, .state = BOSS_ST_WINDUP });
+        draw_gem_e4(fb, px + 66, py + 72, 0, 0, 0, 0);
     } else if (sid == STORY_BERRY) {
         HeistTarget clay = { .active = 1, .kind = HT_CLAY_BERRY, .x = (int16_t)(px + 34), .y = (int16_t)(py + 46) };
         HeistTarget pie  = { .active = 1, .kind = HT_CLAY_PIE,   .x = (int16_t)(px + 86), .y = (int16_t)(py + 30) };
@@ -2147,6 +2268,115 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
     draw_text_center(fb, FB_W / 2, 188,
                      g->story_guard > 0 ? "..." : "TAP / B / + : CONTINUE",
                      pcol, 1, pack_rgba(0, 0, 0, 255));
+}
+
+static void draw_getaway_speech(uint32_t *fb, int bx, int by, const char *msg) {
+    int tw = text_width(msg, 1);
+    int bw = tw + 12;
+    int bh = 16;
+    if (bx < 4) bx = 4;
+    if (bx + bw > FB_W - 4) bx = FB_W - 4 - bw;
+    if (by < 25) by = 25;
+    fill_rect(fb, bx, by, bw, bh, pack_rgba(250, 248, 240, 255));
+    draw_rect_outline(fb, bx, by, bw, bh, pack_rgba(22, 26, 32, 255));
+    /* Small speech pointer tail */
+    fill_rect(fb, bx + 14, by + bh, 5, 2, pack_rgba(250, 248, 240, 255));
+    fill_rect(fb, bx + 13, by + bh, 1, 3, pack_rgba(22, 26, 32, 255));
+    fill_rect(fb, bx + 19, by + bh, 1, 2, pack_rgba(22, 26, 32, 255));
+    draw_text(fb, bx + 6, by + 5, msg, pack_rgba(24, 28, 36, 255), 1, 0);
+}
+
+static void draw_ambient_fx(const Game *g, uint32_t *fb);
+
+static void draw_getaway_cutscene(const Game *g, uint32_t *fb) {
+    uint16_t t = g->cut_timer;
+    memcpy(fb, bg_cache[LOC_RESORT], sizeof(bg_cache[0]));
+    draw_ambient_fx(g, fb);
+
+    int cart_x = 96;
+    int cart_y = 122;
+
+    if (t < 55) {
+        if (t < 24) {
+            draw_gem_e4(fb, cart_x, cart_y, 0, 0, 0, 0);
+            int sx = 68 + (int)t * 2;
+            int sy = 120 - (int)(16.0f * sinf((float)t / 24.0f * 3.14159f));
+            draw_squatch_sprite(fb, sx, sy, ENT_BROWN, SQ_ROAM, (uint8_t)t, 0, 0);
+        } else {
+            int rev = (int)((t >> 1) & 1u);
+            draw_gem_e4(fb, cart_x, cart_y + rev, 0, 1, 1, t);
+            draw_getaway_speech(fb, cart_x + 12, cart_y - 22, "NICE RIDE, KNAPPS!");
+        }
+    } else {
+        float u = (float)(t - 55);
+        cart_x = 96 + (int)(0.55f * u + 0.0085f * u * u);
+        cart_y = 122 + (int)((t / 3u) & 1u);
+
+        /* Fairway tire tracks left behind the peeling-out rear wheel */
+        int track_end = cart_x + 15;
+        if (track_end > FB_W) track_end = FB_W;
+        if (track_end > 106) {
+            fill_rect_blend(fb, 106, 156, track_end - 106, 2, 18, 56, 22, 145);
+            fill_rect_blend(fb, 106, 159, track_end - 106, 2, 18, 56, 22, 145);
+        }
+
+        if (t < 255) {
+            /* Action speed lines trailing behind the roof as the GEM e4 accelerates */
+            if (t > 95) {
+                for (int sl = 0; sl < 4; sl++) {
+                    int lx = cart_x - 10 - sl * 9 - (int)((t * 3u) % 10u);
+                    int ly = cart_y + 4 + sl * 7;
+                    fill_rect(fb, lx, ly, 12 + (sl & 1) * 8, 1, pack_rgba(255, 252, 232, 255));
+                }
+            }
+            draw_gem_e4(fb, cart_x, cart_y, t, 1, 1, t);
+            if (cart_x < 260) {
+                draw_getaway_speech(fb, cart_x + 10, cart_y - 22, "SEE YA AT PUB 26!");
+            }
+        }
+    }
+
+    /* Composite Hole 18 foreground hedgerow, golf bag & tee sign in front for depth */
+    {
+        const uint32_t *fg = fg_layer[LOC_RESORT];
+        int k = fg_min_y[LOC_RESORT] * FB_W;
+        const int end = FB_W * HUD_Y;
+        for (; k < end; k++) {
+            uint32_t px = fg[k];
+            if (px & 0xFFu) fb[k] = px;
+        }
+    }
+
+    /* Dramatic getaway card once the cart leaves the fairway */
+    if (t >= 245) {
+        fill_rect_blend(fb, 0, 22, FB_W, HUD_Y - 22, 10, 16, 24, 95);
+        fill_rect(fb, 86, 66, 255, 58, pack_rgba(18, 22, 34, 255));
+        draw_rect_outline(fb, 86, 66, 255, 58, pack_rgba(238, 192, 86, 255));
+        draw_rect_outline(fb, 88, 68, 251, 54, pack_rgba(156, 38, 36, 255));
+        draw_text_center(fb, FB_W / 2, 79,  "THE 'SQUATCH GOT AWAY!", pack_rgba(255, 228, 118, 255), 1, pack_rgba(0, 0, 0, 255));
+        draw_text_center(fb, FB_W / 2, 99,  "CHASE THE GEM E4 UP HWY 26!", pack_rgba(244, 248, 255, 255), 1, 0);
+    }
+
+    /* Cinematic top & bottom dark navy letterbox bars */
+    fill_rect(fb, 0, 0, FB_W, 22, pack_rgba(12, 16, 26, 255));
+    fill_rect(fb, 0, 21, FB_W, 1, pack_rgba(238, 192, 86, 255));
+    draw_text(fb, 10, 7, "WELCHES, OR - HOLE 18", pack_rgba(255, 228, 128, 255), 1, 0);
+    if (g->cut_guard == 0) {
+        draw_text(fb, 340, 7, "SKIP: TAP / B", pack_rgba(196, 212, 232, 255), 1, 0);
+    }
+
+    fill_rect(fb, 0, HUD_Y, FB_W, FB_H - HUD_Y, pack_rgba(12, 16, 26, 255));
+    fill_rect(fb, 0, HUD_Y, FB_W, 1, pack_rgba(238, 192, 86, 255));
+    if (t < 55) {
+        draw_text_center(fb, FB_W / 2, 203, "HOLD EVERYTHING! THAT 'SQUATCH JUST HOPPED", pack_rgba(244, 248, 255, 255), 1, 0);
+        draw_text_center(fb, FB_W / 2, 219, "INTO THE KNAPP'S RED & WHITE GEM E4!", pack_rgba(255, 222, 146, 255), 1, 0);
+    } else if (t < 175) {
+        draw_text_center(fb, FB_W / 2, 203, "HE'S TEARING ACROSS HOLE 18 AT FULL SPEED!", pack_rgba(244, 248, 255, 255), 1, 0);
+        draw_text_center(fb, FB_W / 2, 219, "TURF FLYING - HEADLIGHTS ON - NO BRAKES!", pack_rgba(255, 222, 146, 255), 1, 0);
+    } else {
+        draw_text_center(fb, FB_W / 2, 203, "HE'S HEADED STRAIGHT FOR HIGHWAY 26!", pack_rgba(244, 248, 255, 255), 1, 0);
+        draw_text_center(fb, FB_W / 2, 219, "GRAB YOUR GEAR AND GET THAT GEM E4 BACK!", pack_rgba(255, 222, 146, 255), 1, 0);
+    }
 }
 
 static void draw_boss_hp_bar(const Game *g, uint32_t *fb) {
@@ -2528,6 +2758,11 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
 
     if (g->state == ST_STORY) {
         draw_story_card(g, fb);
+        goto after_hud;
+    }
+
+    if (g->state == ST_CUTSCENE) {
+        draw_getaway_cutscene(g, fb);
         goto after_hud;
     }
 
