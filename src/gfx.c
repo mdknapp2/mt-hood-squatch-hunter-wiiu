@@ -1950,6 +1950,64 @@ static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame
     }
 }
 
+static void draw_golf_cart(uint32_t *fb, int x, int y) {
+    uint32_t outline = pack_rgba(22, 26, 30, 255);
+    uint32_t canopy  = pack_rgba(246, 242, 228, 255);
+    uint32_t trim    = pack_rgba(236, 192, 86, 255);
+    uint32_t body    = pack_rgba(32, 98, 54, 255);
+    uint32_t body_hi = pack_rgba(52, 134, 72, 255);
+    uint32_t seat    = pack_rgba(196, 152, 98, 255);
+    uint32_t post    = pack_rgba(198, 206, 214, 255);
+    uint32_t tire    = pack_rgba(26, 28, 32, 255);
+    uint32_t hub     = pack_rgba(194, 204, 216, 255);
+
+    /* Mini red/white golf bag + peeking clubheads on the rear rack */
+    fill_rect(fb, x + 2, y + 6, 1, 5, pack_rgba(206, 216, 226, 255));
+    fill_rect(fb, x + 4, y + 5, 1, 6, pack_rgba(206, 216, 226, 255));
+    fill_rect(fb, x + 6, y + 7, 1, 4, trim);
+    fill_rect(fb, x + 1, y + 10, 7, 13, pack_rgba(204, 46, 44, 255));
+    fill_rect(fb, x + 2, y + 11, 5, 4, canopy);
+    draw_rect_outline(fb, x + 1, y + 10, 7, 13, outline);
+
+    /* Cream canopy roof with gold trim */
+    fill_rect(fb, x + 6, y, 36, 4, canopy);
+    fill_rect(fb, x + 6, y + 3, 36, 1, trim);
+    draw_rect_outline(fb, x + 6, y, 36, 4, outline);
+
+    /* Rear support post & front windshield frame + light glass glint */
+    fill_rect(fb, x + 10, y + 4, 2, 15, post);
+    fill_rect_blend(fb, x + 36, y + 5, 3, 13, 176, 226, 255, 90);
+    fill_rect(fb, x + 38, y + 4, 2, 15, post);
+
+    /* Tan seat cushion & steering column/wheel */
+    fill_rect(fb, x + 13, y + 15, 14, 5, seat);
+    draw_rect_outline(fb, x + 13, y + 15, 14, 5, outline);
+    fill_rect(fb, x + 35, y + 13, 2, 6, outline);
+    fill_rect(fb, x + 33, y + 12, 4, 2, outline);
+
+    /* Forest-green golf cart body with cream bumpers & headlight */
+    fill_rect(fb, x + 6, y + 19, 44, 11, body);
+    fill_rect(fb, x + 7, y + 20, 42, 2, body_hi);
+    draw_rect_outline(fb, x + 6, y + 19, 44, 11, outline);
+    fill_rect(fb, x + 5, y + 27, 3, 3, canopy);   /* rear bumper */
+    fill_rect(fb, x + 48, y + 27, 4, 3, canopy);  /* front bumper */
+    fill_rect(fb, x + 48, y + 21, 3, 3, pack_rgba(255, 240, 156, 255)); /* headlight */
+
+    /* Crisp 1x gold "KNAPP" lettering on the side panel */
+    draw_text(fb, x + 13, y + 21, "KNAPP", pack_rgba(255, 228, 128, 255), 1, pack_rgba(14, 38, 22, 255));
+
+    /* Chunky dark tires with silver hubs (pixel-rounded radius 4) */
+    for (int w = 0; w < 2; w++) {
+        int wx = x + (w == 0 ? 15 : 41);
+        int wy = y + 30;
+        fill_rect(fb, wx - 2, wy - 4, 5, 9, tire);
+        fill_rect(fb, wx - 4, wy - 2, 9, 5, tire);
+        fill_rect(fb, wx - 3, wy - 3, 7, 7, tire);
+        fill_rect(fb, wx - 1, wy - 2, 3, 5, hub);
+        fill_rect(fb, wx - 2, wy - 1, 5, 3, hub);
+    }
+}
+
 static void draw_story_card(const Game *g, uint32_t *fb) {
     typedef struct {
         const char *tag;
@@ -1961,20 +2019,20 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
         uint8_t     show_beer;
     } StoryCardInfo;
     static const StoryCardInfo STORIES[NUM_STORIES] = {
-        { "PROLOGUE",  "WELCHES FAIRWAY RAID",
-          "MORNING AT MT. HOOD RESORT!",
-          "A 'SQUATCH CRASHED HOLE 18",
-          "AND RAN OFF WITH THE COOLER!",
+        { "PROLOGUE",  "WELCHES FAIRWAY HEIST",
+          "HOLE 18 AT MT. HOOD RESORT!",
+          "A 'SQUATCH JUMPED IN & STOLE",
+          "THE KNAPP'S GOLF CART!",
           LOC_RESORT, 0 },
         { "BONUS 1",   "PUB 26 PATIO HEIST",
-          "HE DASHED ACROSS HWY 26",
-          "TO PUB 26 FOR COLD PINTS!",
+          "HE PARKED THE CART AT PUB 26",
+          "AND WENT FOR THE COLD PINTS!",
           "SAVE THE BEER! SPARE STAFF!",
           LOC_PUB26, 1 },
         { "CHAPTER 2", "UP HIGHWAY 26",
           "DAWN AT TRILLIUM LAKE.",
-          "WE SPOTTED WET FOOTPRINTS",
-          "LEADING PAST THE DOCK!",
+          "WE SPOTTED TIRE TRACKS AND",
+          "FOOTPRINTS PAST THE DOCK!",
           LOC_TRILLIUM, 0 },
         { "CHAPTER 3", "TRACKS IN THE SNOW",
           "GIANT PRINTS BY TIMBERLINE!",
@@ -2003,13 +2061,13 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
           LOC_LOSTLAKE, 0 },
         { "FINALE",    "SUMMIT SHOWDOWN",
           "TOP OF MT. HOOD! BLIZZARD!",
-          "THE ALPHA 'SQUATCH GUARDS",
-          "THE COOLER. SHOOT SNOWBALLS!",
+          "THE ALPHA 'SQUATCH HAS THE",
+          "GOLF CART! SHOOT SNOWBALLS!",
           LOC_SUMMIT, 0 },
         { "EPILOGUE",  "LEGEND OF MT. HOOD",
-          "COOLER SAVED! FROM WELCHES",
-          "TO CHARLIE'S, DRINKS ON US.",
-          "WAIT... WHO TOOK THE LAST ONE?",
+          "KNAPP'S GOLF CART IS SAVED!",
+          "DRINKS ON US AT CHARLIE'S!",
+          "WAIT... WHO TOOK THE KEYS?",
           LOC_CHARLIES, 1 },
     };
 
@@ -2044,8 +2102,12 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
     if (st->show_beer) {
         draw_squatch_sprite(fb, px + 56, py + 58, ENT_BROWN, SQ_ROAM, (uint8_t)g->frame, 0, 0);
         draw_beer_mug(fb, px + 84, py + 62);
+    } else if (sid == STORY_INTRO) {
+        draw_squatch_sprite(fb, px + 56, py + 58, ENT_BROWN, SQ_ROAM, (uint8_t)g->frame, 0, 0);
+        draw_golf_cart(fb, px + 44, py + 64);
     } else if (sid == STORY_SUMMIT) {
-        draw_boss_sprite(fb, &(Boss){ .x = (int16_t)(px + 52), .y = (int16_t)(py + 44), .dir = 0, .state = BOSS_ST_WINDUP });
+        draw_boss_sprite(fb, &(Boss){ .x = (int16_t)(px + 26), .y = (int16_t)(py + 44), .dir = 0, .state = BOSS_ST_WINDUP });
+        draw_golf_cart(fb, px + 84, py + 76);
     } else if (sid == STORY_BERRY) {
         HeistTarget clay = { .active = 1, .kind = HT_CLAY_BERRY, .x = (int16_t)(px + 34), .y = (int16_t)(py + 46) };
         HeistTarget pie  = { .active = 1, .kind = HT_CLAY_PIE,   .x = (int16_t)(px + 86), .y = (int16_t)(py + 30) };
