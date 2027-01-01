@@ -16,15 +16,17 @@ const Rect BTN_TITLE_LOC_2P = {  44, 195, 247, 21 };
 const Rect BTN_TITLE_MUTE   = { 298, 195,  85, 21 };
 
 const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS] = {
-    {  26,  46, 180, 50 }, /* Trillium Lake */
-    { 221,  46, 180, 50 }, /* Timberline Lodge */
-    {  26, 101, 180, 50 }, /* Ramona Falls */
-    { 221, 101, 180, 50 }, /* Lost Lake Camp */
+    {  14,  47, 128, 48 }, /* Mt. Hood Resort (Welches Golf) */
+    { 149,  47, 128, 48 }, /* Trillium Lake */
+    { 284,  47, 129, 48 }, /* Timberline Lodge */
+    {  14, 100, 196, 48 }, /* Ramona Falls */
+    { 217, 100, 196, 48 }, /* Lost Lake Camp */
 };
-const Rect BTN_LOC_CHARLIE = {  26, 156, 180, 28 };
-const Rect BTN_LOC_BERRY   = { 221, 156, 180, 28 };
-const Rect BTN_LOC_SUMMIT  = {  26, 190, 270, 30 };
-const Rect BTN_LOC_BACK    = { 304, 190,  97, 30 };
+const Rect BTN_LOC_PUB26   = {  14, 153, 128, 34 };
+const Rect BTN_LOC_CHARLIE = { 149, 153, 128, 34 };
+const Rect BTN_LOC_BERRY   = { 284, 153, 129, 34 };
+const Rect BTN_LOC_SUMMIT  = {  14, 193, 294, 32 };
+const Rect BTN_LOC_BACK    = { 315, 193,  98, 32 };
 
 const Rect BTN_HUD_AMMO    = {   6, 196,  92, 40 };
 const Rect BTN_HUD_AMMO_2P = {   4, 195, 128, 42 };
@@ -196,7 +198,7 @@ static void spawn_burst(Game *g, int16_t x, int16_t y, uint32_t c1, uint32_t c2,
 static void update_high_score(Game *g, int pid) {
     /* Only record solo high scores so 2P double firepower doesn't skew 1P records */
     if (g->num_players != 1 || pid != 0) return;
-    if (g->mode == MODE_BONUS_CHARLIE || g->mode == MODE_BONUS_BERRY) return;
+    if (g->mode == MODE_BONUS_PUB26 || g->mode == MODE_BONUS_CHARLIE || g->mode == MODE_BONUS_BERRY) return;
     uint32_t *hi;
     if (g->mode == MODE_BLITZ) {
         hi = &g->save.hi_blitz;
@@ -274,7 +276,7 @@ static void enter_story(Game *g, StoryId sid) {
     memset(g->ripples, 0, sizeof(g->ripples));
     memset(g->popups, 0, sizeof(g->popups));
 
-    if (sid == STORY_CHARLIES || sid == STORY_BERRY) {
+    if (sid == STORY_PUB26 || sid == STORY_CHARLIES || sid == STORY_BERRY) {
         g->music_track = 3;
     } else if (sid == STORY_SUMMIT) {
         g->music_track = 2;
@@ -289,7 +291,9 @@ static void enter_story(Game *g, StoryId sid) {
 static void enter_bonus_stage(Game *g, uint8_t stage_id) {
     int i;
     g->bonus_stage_id = stage_id;
-    g->cur_loc = (stage_id == 0) ? LOC_CHARLIES : LOC_RAMONA;
+    if (stage_id == BONUS_STAGE_PUB26) g->cur_loc = LOC_PUB26;
+    else if (stage_id == BONUS_STAGE_CHARLIE) g->cur_loc = LOC_CHARLIES;
+    else g->cur_loc = LOC_RAMONA;
     g->loc_changed = 1;
     g->bonus_timer = BONUS_STAGE_FRAMES;
     g->bonus_last_sec = 20;
@@ -367,7 +371,7 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
         g->mode = MODE_TOUR_2SQ;
     }
     g->two_squatch = (g->num_players == 2 || g->mode == MODE_TOUR_2SQ || g->mode == MODE_BLITZ) ? 1 : 0;
-    g->cur_loc = (loc < NUM_TOUR_LOCATIONS) ? loc : LOC_TRILLIUM;
+    g->cur_loc = (loc < NUM_TOUR_LOCATIONS) ? loc : LOC_RESORT;
     g->loc_changed = 1;
     g->round_num = (loc < NUM_TOUR_LOCATIONS) ? (uint8_t)(loc + 1) : 1;
     reset_players(g);
@@ -390,11 +394,13 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
 
     if (g->mode == MODE_BOSS) {
         enter_boss_finale(g);
+    } else if (g->mode == MODE_BONUS_PUB26) {
+        enter_bonus_stage(g, BONUS_STAGE_PUB26);
     } else if (g->mode == MODE_BONUS_CHARLIE) {
-        enter_bonus_stage(g, 0);
+        enter_bonus_stage(g, BONUS_STAGE_CHARLIE);
     } else if (g->mode == MODE_BONUS_BERRY) {
-        enter_bonus_stage(g, 1);
-    } else if ((g->mode == MODE_TOUR_1SQ || g->mode == MODE_TOUR_2SQ) && loc == LOC_TRILLIUM) {
+        enter_bonus_stage(g, BONUS_STAGE_BERRY);
+    } else if ((g->mode == MODE_TOUR_1SQ || g->mode == MODE_TOUR_2SQ) && loc == LOC_RESORT) {
         enter_story(g, STORY_INTRO);
     } else {
         g->state = ST_ROUND_INIT;
@@ -404,12 +410,14 @@ static void start_game(Game *g, LocationId loc, GameMode mode) {
 
 static int16_t ground_y_for_loc(LocationId loc) {
     switch (loc) {
+        case LOC_RESORT:     return 148;
         case LOC_TRILLIUM:   return 146;
         case LOC_TIMBERLINE: return 148;
         case LOC_RAMONA:     return 148;
         case LOC_LOSTLAKE:   return 148;
         case LOC_SUMMIT:     return 148;
         case LOC_CHARLIES:   return 144;
+        case LOC_PUB26:      return 144;
         default:             return 148;
     }
 }
@@ -1188,8 +1196,9 @@ static void spawn_heist(Game *g) {
     h->active = 1;
     h->state = 0;
 
-    if (g->bonus_stage_id == 0) {
-        /* Charlie's Bar Beer Heist (Govt. Camp) */
+    int is_pub = (g->bonus_stage_id == BONUS_STAGE_PUB26 || g->bonus_stage_id == BONUS_STAGE_CHARLIE);
+    if (is_pub) {
+        /* Pub 26 (Welches) & Charlie's Bar (Govt. Camp) Beer Heist */
         uint32_t roll = r % 100u;
         int16_t bar_y = 112;
         if (roll < 16u && !active_bartender) {
@@ -1202,7 +1211,7 @@ static void spawn_heist(Game *g) {
             h->vy = -1.8f;
             h->life = 135;
         } else if (roll < 30u) {
-            h->kind = HT_PRETZEL;
+            h->kind = (g->bonus_stage_id == BONUS_STAGE_PUB26) ? HT_PIZZA : HT_PRETZEL;
             h->w = 18; h->h = 18;
             h->dir = (uint8_t)(r & 1u);
             h->fx = h->dir ? (float)rng_range(g, 300, 380) : (float)rng_range(g, 36, 110);
@@ -1283,7 +1292,7 @@ static void handle_bonus_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad)
             ty >= h->y - bp && ty <= h->y + h->h + bp) {
             hit_idx = i;
             hit_bartender = (h->kind == HT_BARTENDER);
-            if (!hit_bartender) break; /* Prefer thieves over Charlie if overlapping */
+            if (!hit_bartender) break; /* Prefer thieves over staff if overlapping */
         }
     }
 
@@ -1301,8 +1310,13 @@ static void handle_bonus_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad)
             push_sfx(g, SFX_DECOY);
             add_rumble(g, pid, 14);
             spawn_burst(g, tx, ty, 0xFF5A5AFFu, 0xFFFFFFFFu, 14);
-            if (is_2p) snprintf(buf, sizeof(buf), "P%d CHARLIE!", pid + 1);
-            else snprintf(buf, sizeof(buf), "CHARLIE! -500");
+            if (g->bonus_stage_id == BONUS_STAGE_PUB26) {
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d SERVER!", pid + 1);
+                else snprintf(buf, sizeof(buf), "SERVER! -500");
+            } else {
+                if (is_2p) snprintf(buf, sizeof(buf), "P%d CHARLIE!", pid + 1);
+                else snprintf(buf, sizeof(buf), "CHARLIE! -500");
+            }
             spawn_popup(g, (int16_t)(h->x - 8), (int16_t)(h->y - 8), buf, 0xFF6B6BFFu);
         } else {
             uint32_t base = 1000u;
@@ -1312,6 +1326,8 @@ static void handle_bonus_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad)
                 base = 2500u; sfx = SFX_GOLDEN; bc1 = 0xFFE048FFu; bc2 = 0xFFFFFFFFu;
             } else if (h->kind == HT_PRETZEL) {
                 base = 1500u; sfx = SFX_BONUS; bc1 = 0xE89C42FFu; bc2 = 0xFFE088FFu;
+            } else if (h->kind == HT_PIZZA) {
+                base = 1500u; sfx = SFX_BONUS; bc1 = 0xFF7844FFu; bc2 = 0xFFE066FFu;
             } else if (h->kind == HT_CLAY_BERRY) {
                 base = 800u; sfx = SFX_HIT; bc1 = 0x8A58E8FFu; bc2 = 0xFFE066FFu;
             } else if (h->kind == HT_CLAY_PIE) {
@@ -1352,6 +1368,7 @@ static void handle_bonus_shot(Game *g, int pid, int16_t tx, int16_t ty, int pad)
 
 static void update_bonus_stage(Game *g) {
     int i, active_cnt = 0;
+    int is_pub = (g->bonus_stage_id == BONUS_STAGE_PUB26 || g->bonus_stage_id == BONUS_STAGE_CHARLIE);
 
     if (g->bonus_timer > 0) {
         g->bonus_timer--;
@@ -1364,13 +1381,16 @@ static void update_bonus_stage(Game *g) {
 
     if (g->bonus_timer == 0) {
         /* Finish Bonus Stage & unlock permanently on SD save! */
-        uint32_t flag = (g->bonus_stage_id == 0) ? SAVE_FLAG_CHARLIE_UNLOCKED : SAVE_FLAG_BERRY_UNLOCKED;
+        uint32_t flag;
+        if (g->bonus_stage_id == BONUS_STAGE_PUB26) flag = SAVE_FLAG_PUB26_UNLOCKED;
+        else if (g->bonus_stage_id == BONUS_STAGE_CHARLIE) flag = SAVE_FLAG_CHARLIE_UNLOCKED;
+        else flag = SAVE_FLAG_BERRY_UNLOCKED;
         if ((g->save.flags & flag) == 0) {
             g->save.flags |= flag;
             g->save_dirty = 1;
             g->bonus_just_unlocked = 1;
         }
-        int perfect = (g->bonus_stage_id == 0)
+        int perfect = is_pub
                       ? (g->bonus_missed == 0 && g->bonus_saved > 0)
                       : (g->bonus_saved >= 12);
         if (perfect) {
@@ -1413,7 +1433,7 @@ static void update_bonus_stage(Game *g) {
         }
 
         if (h->kind == HT_BARTENDER) {
-            /* Pops up behind Charlie's bar, waves, ducks back down */
+            /* Pops up behind the bar, waves, ducks back down */
             if (h->age < 24) {
                 if (h->fy > 112.0f) h->fy -= 1.8f;
             } else if (h->age > h->life - 24) {
@@ -1435,7 +1455,7 @@ static void update_bonus_stage(Game *g) {
                     push_sfx(g, SFX_LAUGH);
                     h->active = 0;
                 }
-            } else if (h->kind == HT_PRETZEL) {
+            } else if (h->kind == HT_PRETZEL || h->kind == HT_PIZZA) {
                 if (h->y > HUD_Y + 12 || h->x < -30 || h->x > FB_W + 30) {
                     h->active = 0;
                 }
@@ -1456,14 +1476,14 @@ static void update_bonus_stage(Game *g) {
     if (g->bonus_spawn_cd > 0) {
         g->bonus_spawn_cd--;
     } else {
-        int cap = (g->bonus_stage_id == 0) ? 3 : 4;
+        int cap = is_pub ? 3 : 4;
         if (active_cnt < cap) {
             spawn_heist(g);
-            if (g->bonus_stage_id == 1 && active_cnt + 1 < cap && (rng_next(g) & 1u)) {
+            if (g->bonus_stage_id == BONUS_STAGE_BERRY && active_cnt + 1 < cap && (rng_next(g) & 1u)) {
                 spawn_heist(g); /* Launch double clays! */
             }
         }
-        g->bonus_spawn_cd = (g->bonus_stage_id == 0)
+        g->bonus_spawn_cd = is_pub
                             ? (uint16_t)rng_range(g, 36, 62)
                             : (uint16_t)rng_range(g, 42, 70);
     }
@@ -1497,7 +1517,7 @@ void game_init(Game *g, const SaveData *loaded_save) {
     g->num_players = 1;
     g->input_mode = INPUT_TOUCH;
     g->p2_setup = P2_SETUP_GAMEPAD_WIIMOTE;
-    g->cur_loc = LOC_TRILLIUM;
+    g->cur_loc = LOC_RESORT;
     g->loc_changed = 1;
     g->p[0].ammo = MAG_SIZE;
     g->p[1].ammo = MAG_SIZE;
@@ -1922,13 +1942,13 @@ void game_step(Game *g, const InputFrame *in) {
                     push_sfx(g, SFX_BLIP);
                 } else if (pt_in_rect(menu_x, menu_y, BTN_TITLE_1SQ)) {
                     push_sfx(g, SFX_BLIP);
-                    start_game(g, LOC_TRILLIUM, (g->num_players == 2) ? MODE_TOUR_2SQ : MODE_TOUR_1SQ);
+                    start_game(g, LOC_RESORT, (g->num_players == 2) ? MODE_TOUR_2SQ : MODE_TOUR_1SQ);
                 } else if (pt_in_rect(menu_x, menu_y, BTN_TITLE_2SQ)) {
                     push_sfx(g, SFX_BLIP);
-                    start_game(g, LOC_TRILLIUM, (g->num_players == 2) ? MODE_BLITZ : MODE_TOUR_2SQ);
+                    start_game(g, LOC_RESORT, (g->num_players == 2) ? MODE_BLITZ : MODE_TOUR_2SQ);
                 } else if (g->num_players == 1 && pt_in_rect(menu_x, menu_y, BTN_TITLE_BLITZ)) {
                     push_sfx(g, SFX_BLIP);
-                    start_game(g, LOC_TRILLIUM, MODE_BLITZ);
+                    start_game(g, LOC_RESORT, MODE_BLITZ);
                 } else if ((g->num_players == 1 && pt_in_rect(menu_x, menu_y, BTN_TITLE_LOC)) ||
                            (g->num_players == 2 && pt_in_rect(menu_x, menu_y, BTN_TITLE_LOC_2P))) {
                     push_sfx(g, SFX_BLIP);
@@ -1952,9 +1972,10 @@ void game_step(Game *g, const InputFrame *in) {
                     for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
                         if (pt_in_rect(hx, hy, BTN_LOC_CARD[i])) g->hover_btn = (uint8_t)i;
                     }
+                    if (pt_in_rect(hx, hy, BTN_LOC_PUB26)) g->hover_btn = 8;
                     if (pt_in_rect(hx, hy, BTN_LOC_CHARLIE)) g->hover_btn = 6;
                     if (pt_in_rect(hx, hy, BTN_LOC_BERRY)) g->hover_btn = 7;
-                    if (pt_in_rect(hx, hy, BTN_LOC_SUMMIT)) g->hover_btn = 4;
+                    if (pt_in_rect(hx, hy, BTN_LOC_SUMMIT)) g->hover_btn = 9;
                     if (pt_in_rect(hx, hy, BTN_LOC_BACK)) g->hover_btn = 5;
                 }
             }
@@ -1967,6 +1988,16 @@ void game_step(Game *g, const InputFrame *in) {
                         return;
                     }
                 }
+                if (pt_in_rect(menu_x, menu_y, BTN_LOC_PUB26)) {
+                    if (g->save.flags & SAVE_FLAG_PUB26_UNLOCKED) {
+                        push_sfx(g, SFX_BLIP);
+                        start_game(g, LOC_PUB26, MODE_BONUS_PUB26);
+                        return;
+                    } else {
+                        push_sfx(g, SFX_EMPTY);
+                        spawn_popup(g, 36, 145, "CLEAR R1!", 0xFFE066FFu);
+                    }
+                }
                 if (pt_in_rect(menu_x, menu_y, BTN_LOC_CHARLIE)) {
                     if (g->save.flags & SAVE_FLAG_CHARLIE_UNLOCKED) {
                         push_sfx(g, SFX_BLIP);
@@ -1974,7 +2005,7 @@ void game_step(Game *g, const InputFrame *in) {
                         return;
                     } else {
                         push_sfx(g, SFX_EMPTY);
-                        spawn_popup(g, 52, 148, "CLEAR R2!", 0xFFE066FFu);
+                        spawn_popup(g, 174, 145, "CLEAR R3!", 0xFFE066FFu);
                     }
                 }
                 if (pt_in_rect(menu_x, menu_y, BTN_LOC_BERRY)) {
@@ -1984,7 +2015,7 @@ void game_step(Game *g, const InputFrame *in) {
                         return;
                     } else {
                         push_sfx(g, SFX_EMPTY);
-                        spawn_popup(g, 250, 148, "CLEAR R3!", 0xFFE066FFu);
+                        spawn_popup(g, 310, 145, "CLEAR R4!", 0xFFE066FFu);
                     }
                 }
                 if (pt_in_rect(menu_x, menu_y, BTN_LOC_SUMMIT)) {
@@ -1994,7 +2025,7 @@ void game_step(Game *g, const InputFrame *in) {
                         return;
                     } else {
                         push_sfx(g, SFX_EMPTY);
-                        spawn_popup(g, 130, 182, "BEAT TOUR!", 0xFFE066FFu);
+                        spawn_popup(g, 130, 185, "BEAT TOUR!", 0xFFE066FFu);
                     }
                 }
                 if (pt_in_rect(menu_x, menu_y, BTN_LOC_BACK)) {
@@ -2011,6 +2042,16 @@ void game_step(Game *g, const InputFrame *in) {
                 push_sfx(g, SFX_BLIP);
                 switch ((StoryId)g->story_id) {
                     case STORY_INTRO:
+                        g->cur_loc = LOC_RESORT;
+                        g->loc_changed = 1;
+                        g->music_track = 0;
+                        g->state = ST_ROUND_INIT;
+                        g->state_timer = 0;
+                        break;
+                    case STORY_PUB26:
+                        enter_bonus_stage(g, BONUS_STAGE_PUB26);
+                        break;
+                    case STORY_TRILLIUM:
                         g->cur_loc = LOC_TRILLIUM;
                         g->loc_changed = 1;
                         g->music_track = 0;
@@ -2025,7 +2066,7 @@ void game_step(Game *g, const InputFrame *in) {
                         g->state_timer = 0;
                         break;
                     case STORY_CHARLIES:
-                        enter_bonus_stage(g, 0);
+                        enter_bonus_stage(g, BONUS_STAGE_CHARLIE);
                         break;
                     case STORY_RAMONA:
                         g->cur_loc = LOC_RAMONA;
@@ -2035,7 +2076,7 @@ void game_step(Game *g, const InputFrame *in) {
                         g->state_timer = 0;
                         break;
                     case STORY_BERRY:
-                        enter_bonus_stage(g, 1);
+                        enter_bonus_stage(g, BONUS_STAGE_BERRY);
                         break;
                     case STORY_LOSTLAKE:
                         g->cur_loc = LOC_LOSTLAKE;
@@ -2115,7 +2156,7 @@ void game_step(Game *g, const InputFrame *in) {
                     if (sec != g->blitz_last_sec) {
                         g->blitz_last_sec = sec;
                         if (sec > 0 && sec <= 10) push_sfx(g, SFX_TIMER_TICK);
-                        if (sec == 45 || sec == 30 || sec == 15) {
+                        if (sec == 48 || sec == 36 || sec == 24 || sec == 12) {
                             g->cur_loc = (LocationId)((g->cur_loc + 1) % NUM_TOUR_LOCATIONS);
                             g->loc_changed = 1;
                         }
@@ -2178,26 +2219,24 @@ void game_step(Game *g, const InputFrame *in) {
             if (g->state_timer > 0) g->state_timer--;
             if (g->state_timer == 0 || (g->state_timer < 95 && menu_fire)) {
                 if (g->round_hits >= g->round_quota) {
-                    if ((g->round_num % 5) == 4) {
-                        g->round_num++;
-                        if (g->round_num > 99) g->round_num = 99;
+                    LocationId prev = g->cur_loc;
+                    g->round_num++;
+                    if (g->round_num > 99) g->round_num = 99;
+                    if (prev == LOC_RESORT) {
+                        enter_story(g, STORY_PUB26);
+                    } else if (prev == LOC_TRILLIUM) {
+                        enter_story(g, STORY_TIMBERLINE);
+                    } else if (prev == LOC_TIMBERLINE) {
+                        enter_story(g, STORY_CHARLIES);
+                    } else if (prev == LOC_RAMONA) {
+                        enter_story(g, STORY_BERRY);
+                    } else if (prev == LOC_LOSTLAKE) {
                         enter_story(g, STORY_SUMMIT);
                     } else {
-                        LocationId prev = g->cur_loc;
-                        g->round_num++;
-                        if (g->round_num > 99) g->round_num = 99;
-                        if (prev == LOC_TRILLIUM) {
-                            enter_story(g, STORY_TIMBERLINE);
-                        } else if (prev == LOC_TIMBERLINE) {
-                            enter_story(g, STORY_CHARLIES);
-                        } else if (prev == LOC_RAMONA) {
-                            enter_story(g, STORY_BERRY);
-                        } else {
-                            g->cur_loc = (LocationId)((g->cur_loc + 1) % NUM_TOUR_LOCATIONS);
-                            g->loc_changed = 1;
-                            g->state = ST_ROUND_INIT;
-                            g->state_timer = 0;
-                        }
+                        g->cur_loc = (LocationId)((g->cur_loc + 1) % NUM_TOUR_LOCATIONS);
+                        g->loc_changed = 1;
+                        g->state = ST_ROUND_INIT;
+                        g->state_timer = 0;
                     }
                 } else {
                     g->state = ST_GAMEOVER;
@@ -2245,9 +2284,11 @@ void game_step(Game *g, const InputFrame *in) {
         case ST_BONUS_END:
             if (g->state_timer > 0) g->state_timer--;
             if (g->state_timer == 0 || (g->state_timer < 120 && (menu_fire || any_pause))) {
-                if (g->mode == MODE_BONUS_CHARLIE || g->mode == MODE_BONUS_BERRY) {
+                if (g->mode == MODE_BONUS_PUB26 || g->mode == MODE_BONUS_CHARLIE || g->mode == MODE_BONUS_BERRY) {
                     enter_title(g);
-                } else if (g->bonus_stage_id == 0) {
+                } else if (g->bonus_stage_id == BONUS_STAGE_PUB26) {
+                    enter_story(g, STORY_TRILLIUM);
+                } else if (g->bonus_stage_id == BONUS_STAGE_CHARLIE) {
                     enter_story(g, STORY_RAMONA);
                 } else {
                     enter_story(g, STORY_LOSTLAKE);

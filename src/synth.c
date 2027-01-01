@@ -22,7 +22,7 @@ static SfxState sfx;
 static uint8_t  music_on = 0;
 static uint8_t  muted = 0;
 static uint8_t  amb_on = 0;
-static LocationId amb_loc = LOC_TRILLIUM;
+static LocationId amb_loc = LOC_RESORT;
 
 static float mus_phase1 = 0.0f;
 static float mus_phase2 = 0.0f;
@@ -399,6 +399,21 @@ static float render_ambient_sample(void) {
                 return tri_wave(amb_phase2) * bell * 0.028f;
             }
             return 0.0f;
+        }
+        case LOC_RESORT: {
+            /* Gentle Welches golf fairway breeze + occasional morning bird chirp */
+            const uint32_t period = (uint32_t)(SYNTH_RATE * 3.2f);
+            const uint32_t chirp_len = (uint32_t)(SYNTH_RATE * 0.11f);
+            uint32_t cyc = amb_sample % period;
+            float mix = next_noise() * 0.008f;
+            if (cyc < chirp_len) {
+                float u = (float)cyc / (float)chirp_len;
+                float bell = 4.0f * u * (1.0f - u);
+                float f = 1950.0f + u * 650.0f;
+                amb_phase2 = wrap_phase(amb_phase2 + f * inv_sr);
+                mix += tri_wave(amb_phase2) * bell * 0.022f;
+            }
+            return mix;
         }
         default:
             /* Trillium dawn lake quiet air */

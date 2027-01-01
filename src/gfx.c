@@ -859,6 +859,230 @@ static void build_charlies(uint32_t *bg, uint32_t *fg) {
     fill_rect(fg, 268, 147, 14, 2, pack_rgba(242, 232, 206, 255));
 }
 
+static void build_resort(uint32_t *bg, uint32_t *fg) {
+    int x, y, i;
+    /* Crisp Oregon morning sky over the Mt. Hood Oregon Resort golf course in Welches */
+    draw_sky_grad(bg, 0, 118, pack_rgba(52, 118, 198, 255), pack_rgba(244, 212, 166, 255));
+    draw_cloud(bg, 90, 44, 28, pack_rgba(255, 252, 246, 255), pack_rgba(242, 234, 224, 255), pack_rgba(204, 198, 208, 255));
+    draw_cloud(bg, 192, 34, 20, pack_rgba(255, 252, 246, 255), pack_rgba(242, 234, 224, 255), pack_rgba(204, 198, 208, 255));
+    draw_cloud(bg, 376, 52, 24, pack_rgba(255, 252, 246, 255), pack_rgba(242, 234, 224, 255), pack_rgba(204, 198, 208, 255));
+
+    /* Towering Mt. Hood right-of-center */
+    draw_mt_hood_16bit(bg, 268, 22, 120, 132, 144,
+                       pack_rgba(255, 248, 236, 255), pack_rgba(126, 158, 202, 255),
+                       pack_rgba(104, 96, 112, 255), pack_rgba(54, 62, 84, 255));
+
+    /* Distant lush Welches Douglas fir treeline along the foothills */
+    for (x = 4; x < FB_W; x += 13) {
+        int h = 18 + (int)(hash2(x, 23) % 14);
+        draw_pine_16bit(bg, x, 118 - h, 122, 9,
+                        pack_rgba(18, 56, 36, 255), pack_rgba(30, 86, 50, 255), pack_rgba(54, 126, 68, 255), 0);
+    }
+
+    /* Striped sunlit emerald golf fairway */
+    for (y = 118; y < HUD_Y; y++) {
+        float t = (float)(y - 118) / (float)(HUD_Y - 118);
+        uint32_t light = lerp_rgb(pack_rgba(74, 174, 72, 255), pack_rgba(44, 130, 52, 255), t);
+        uint32_t dark  = lerp_rgb(pack_rgba(56, 146, 58, 255), pack_rgba(34, 108, 44, 255), t);
+        for (x = 0; x < FB_W; x++) {
+            /* Gentle angled mower stripes */
+            int stripe = ((x + (y - 118) / 2) / 24) & 1;
+            uint32_t c = stripe ? light : dark;
+            if (((x * 7 + y * 13) & 31) == 0) c = pack_rgba(116, 206, 88, 255);
+            put_px(bg, x, y, c);
+        }
+    }
+
+    /* Charming timber-and-stone Mt. Hood Oregon Resort Clubhouse (left side) */
+    fill_rect(bg, 24, 94, 92, 30, pack_rgba(146, 104, 62, 255)); /* cedar siding */
+    fill_rect(bg, 24, 116, 92, 8, pack_rgba(124, 126, 132, 255)); /* stone foundation */
+    draw_rect_outline(bg, 24, 94, 92, 30, pack_rgba(54, 34, 18, 255));
+    /* Pitched shingled gable roof */
+    for (y = 76; y < 94; y++) {
+        int half = 34 + (y - 76) * 2;
+        int rx0 = 70 - half;
+        int rx1 = 70 + half;
+        if (rx0 < 14) rx0 = 14;
+        if (rx1 > 126) rx1 = 126;
+        uint32_t rc = (y & 2) ? pack_rgba(84, 52, 34, 255) : pack_rgba(106, 66, 42, 255);
+        fill_rect(bg, rx0, y, rx1 - rx0, 1, rc);
+    }
+    fill_rect(bg, 64, 72, 12, 6, pack_rgba(112, 106, 104, 255)); /* stone chimney */
+    /* Warm glowing clubhouse windows & entry porch */
+    for (i = 0; i < 4; i++) {
+        int wx = 32 + i * 21;
+        fill_rect(bg, wx, 100, 12, 10, pack_rgba(255, 224, 132, 255));
+        draw_rect_outline(bg, wx, 100, 12, 10, pack_rgba(68, 42, 22, 255));
+        fill_rect(bg, wx + 5, 100, 2, 10, pack_rgba(68, 42, 22, 255));
+    }
+    fill_rect(bg, 62, 110, 16, 14, pack_rgba(88, 52, 28, 255));
+
+    /* Sunlit cream sand bunker (left-center) */
+    for (y = 136; y < 154; y++) {
+        float dy = (float)(y - 145) / 9.0f;
+        int hw = (int)(38.0f * sqrtf(1.0f - dy * dy));
+        if (hw <= 0) continue;
+        uint32_t lip = (y < 139) ? pack_rgba(164, 146, 106, 255) : pack_rgba(242, 226, 174, 255);
+        fill_rect(bg, 152 - hw, y, hw * 2, 1, lip);
+        if (y > 140) fill_rect(bg, 152 - hw + 3, y, (hw - 3) * 2, 1, pack_rgba(248, 236, 194, 255));
+    }
+
+    /* Manicured putting green (right-center) + cup + tall white flagstick */
+    for (y = 130; y < 152; y++) {
+        float dy = (float)(y - 141) / 11.0f;
+        int hw = (int)(66.0f * sqrtf(1.0f - dy * dy));
+        if (hw <= 0) continue;
+        fill_rect(bg, 294 - hw, y, hw * 2, 1, pack_rgba(104, 212, 92, 255));
+        if (y == 130 || y == 151) fill_rect(bg, 294 - hw, y, hw * 2, 1, pack_rgba(52, 142, 58, 255));
+    }
+    fill_rect(bg, 291, 139, 6, 3, pack_rgba(24, 48, 28, 255)); /* cup hole */
+    fill_rect(bg, 293, 94, 2, 46, pack_rgba(248, 250, 252, 255)); /* flagstick */
+    fill_rect(bg, 293, 94, 1, 46, pack_rgba(182, 196, 212, 255));
+
+    /* Framing tall Oregon Douglas firs on far edges */
+    draw_pine_16bit(bg, 10, 62, 146, 20, pack_rgba(14, 44, 28, 255), pack_rgba(24, 72, 44, 255), pack_rgba(44, 112, 60, 255), 0);
+    draw_pine_16bit(bg, 412, 56, 148, 22, pack_rgba(14, 44, 28, 255), pack_rgba(24, 72, 44, 255), pack_rgba(44, 112, 60, 255), 0);
+
+    /* Foreground cover: fairway hedgerow shrubs, ornamental pines & golf bag */
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    for (x = 0; x < FB_W; x++) {
+        int wave = (int)(5.0f * sinf((float)x * 0.08f)) + (int)(hash2(x / 6, 51) % 5);
+        int top = 166 + wave;
+        if (x < 34 || x > FB_W - 34) top -= 10;
+        for (y = top; y < HUD_Y; y++) {
+            uint32_t c;
+            if (y < top + 4) c = ((x + y) & 1) ? pack_rgba(84, 168, 72, 255) : pack_rgba(58, 134, 54, 255);
+            else if (y < top + 12) c = ((x + y) & 3) ? pack_rgba(38, 104, 46, 255) : pack_rgba(28, 78, 36, 255);
+            else c = pack_rgba(20, 58, 28, 255);
+            put_px(fg, x, y, c);
+        }
+    }
+    /* Crisp white-and-red golf bag leaning near the left cart rail */
+    fill_rect(fg, 74, 144, 16, 28, pack_rgba(214, 44, 42, 255));
+    fill_rect(fg, 76, 146, 12, 8, pack_rgba(248, 248, 244, 255));
+    draw_rect_outline(fg, 74, 144, 16, 28, pack_rgba(32, 22, 20, 255));
+    /* Two tiny iron clubheads peeking out */
+    fill_rect(fg, 77, 137, 2, 7, pack_rgba(202, 214, 226, 255));
+    fill_rect(fg, 83, 135, 2, 9, pack_rgba(202, 214, 226, 255));
+    fill_rect(fg, 86, 139, 2, 5, pack_rgba(232, 194, 72, 255));
+    /* Wooden tee-box marker sign on right */
+    fill_rect(fg, 344, 152, 26, 12, pack_rgba(244, 238, 220, 255));
+    draw_rect_outline(fg, 344, 152, 26, 12, pack_rgba(74, 48, 26, 255));
+    draw_text_center(fg, 357, 155, "18", pack_rgba(28, 86, 46, 255), 1, 0);
+    fill_rect(fg, 355, 164, 4, 8, pack_rgba(92, 60, 34, 255));
+}
+
+static void build_pub26(uint32_t *bg, uint32_t *fg) {
+    int x, y, i;
+    /* Pub 26 in Welches: Sunset Highway 26 covered cedar patio overlooking Mt. Hood! */
+    draw_sky_grad(bg, 0, 124, pack_rgba(68, 42, 98, 255), pack_rgba(242, 138, 72, 255));
+    /* Shadowed timber patio deck/interior behind the bar counter */
+    draw_sky_grad(bg, 124, HUD_Y, pack_rgba(46, 32, 26, 255), pack_rgba(26, 18, 14, 255));
+    /* Subtle golden sunset cloud bands */
+    fill_rect_blend(bg, 86, 46, 118, 5, 255, 212, 132, 90);
+    fill_rect_blend(bg, 240, 58, 102, 4, 255, 196, 128, 80);
+
+    /* Distant glowing Mt. Hood silhouette behind Welches firs */
+    draw_mt_hood_16bit(bg, 214, 38, 124, 118, 124,
+                       pack_rgba(255, 224, 196, 255), pack_rgba(148, 102, 138, 255),
+                       pack_rgba(98, 66, 86, 255), pack_rgba(44, 34, 58, 255));
+    for (x = 74; x < 354; x += 14) {
+        int h = 16 + (int)(hash2(x, 61) % 12);
+        draw_pine_16bit(bg, x, 122 - h, 128, 9,
+                        pack_rgba(18, 34, 28, 255), pack_rgba(26, 52, 38, 255), pack_rgba(44, 76, 50, 255), 0);
+    }
+
+    /* Warm covered cedar patio rafters across top */
+    fill_rect(bg, 0, 0, FB_W, 18, pack_rgba(52, 30, 18, 255));
+    fill_rect(bg, 0, 17, FB_W, 4, pack_rgba(84, 48, 26, 255));
+
+    /* Side warm brick pub pillars framing the wide patio opening */
+    for (int side = 0; side < 2; side++) {
+        int bx0 = side ? 336 : 0;
+        int bw = side ? (FB_W - 336) : 91;
+        for (y = 18; y < HUD_Y; y++) {
+            int row = y / 8;
+            for (x = bx0; x < bx0 + bw; x++) {
+                int ox = (row & 1) ? 8 : 0;
+                int mortar = ((y % 8) == 0) || (((x + ox) % 16) == 0);
+                uint32_t c = mortar ? pack_rgba(52, 36, 30, 255)
+                                    : (((x + y) & 7) == 0 ? pack_rgba(128, 64, 44, 255) : pack_rgba(104, 50, 36, 255));
+                put_px(bg, x, y, c);
+            }
+        }
+        /* Thick timber arch posts */
+        int px = side ? 330 : 85;
+        fill_rect(bg, px, 18, 12, HUD_Y - 18, pack_rgba(92, 54, 28, 255));
+        fill_rect(bg, px + 2, 18, 3, HUD_Y - 18, pack_rgba(126, 78, 42, 255));
+        draw_rect_outline(bg, px, 18, 12, HUD_Y - 18, pack_rgba(38, 20, 10, 255));
+
+        /* Craft tap shelves & amber growlers inside the brick walls */
+        int sx = side ? 346 : 12;
+        fill_rect(bg, sx, 70, 68, 4, pack_rgba(108, 66, 34, 255));
+        fill_rect(bg, sx, 100, 68, 4, pack_rgba(108, 66, 34, 255));
+        for (i = 0; i < 4; i++) {
+            int gx = sx + 6 + i * 16;
+            uint32_t gc = (i & 1) ? pack_rgba(166, 92, 34, 255) : pack_rgba(68, 138, 74, 255);
+            fill_rect(bg, gx, 54, 9, 16, gc);
+            fill_rect(bg, gx + 2, 50, 5, 4, gc);
+            fill_rect(bg, gx + 2, 58, 5, 5, pack_rgba(246, 228, 182, 255));
+            fill_rect(bg, gx, 86, 8, 14, pack_rgba(218, 152, 42, 255));
+            fill_rect(bg, gx + 2, 82, 4, 4, pack_rgba(244, 232, 204, 255));
+        }
+    }
+
+    /* Cozy string-light cord hanging across patio arch */
+    for (x = 92; x < 336; x++) {
+        int cy = 34 + (int)(5.0f * sinf((float)(x - 92) * 0.028f));
+        put_px(bg, x, cy, pack_rgba(28, 18, 12, 255));
+    }
+
+    /* Bold cedar-and-gold "PUB 26" marquee with mini Highway 26 route shield */
+    fill_rect(bg, 142, 6, 143, 25, pack_rgba(24, 42, 30, 255));
+    draw_rect_outline(bg, 142, 6, 143, 25, pack_rgba(238, 192, 86, 255));
+    draw_rect_outline(bg, 144, 8, 139, 21, pack_rgba(72, 142, 82, 255));
+    /* Mini US-26 white shield */
+    fill_rect(bg, 150, 11, 18, 15, pack_rgba(248, 250, 252, 255));
+    draw_rect_outline(bg, 150, 11, 18, 15, pack_rgba(22, 28, 36, 255));
+    draw_text_center(bg, 159, 15, "26", pack_rgba(20, 24, 34, 255), 1, 0);
+    draw_text(bg, 178, 10, "PUB 26", pack_rgba(255, 232, 118, 255), 1, pack_rgba(18, 24, 18, 255));
+    draw_text(bg, 178, 20, "WELCHES, OR", pack_rgba(168, 236, 172, 255), 1, 0);
+
+    /* Side chalkboard plaques cleanly below the top-right II/SFX buttons */
+    fill_rect(bg, 10, 29, 72, 15, pack_rgba(22, 32, 28, 255));
+    draw_rect_outline(bg, 10, 29, 72, 15, pack_rgba(222, 178, 76, 255));
+    draw_text_center(bg, 46, 33, "HWY 26 IPA", pack_rgba(255, 228, 138, 255), 1, 0);
+
+    fill_rect(bg, 344, 29, 72, 15, pack_rgba(44, 26, 24, 255));
+    draw_rect_outline(bg, 344, 29, 72, 15, pack_rgba(222, 178, 76, 255));
+    draw_text_center(bg, 380, 33, "PUB GRUB!", pack_rgba(255, 198, 112, 255), 1, 0);
+
+    /* Foreground cover: rustic Welches live-edge cedar patio bar counter */
+    memset(fg, 0, FB_W * FB_H * sizeof(uint32_t));
+    fill_rect(fg, 0, 146, FB_W, 9, pack_rgba(148, 92, 46, 255));
+    fill_rect(fg, 0, 146, FB_W, 2, pack_rgba(212, 148, 82, 255));
+    fill_rect(fg, 0, 154, FB_W, 2, pack_rgba(64, 36, 16, 255));
+    /* Slatted cedar vertical tongue-and-groove bar front */
+    for (x = 0; x < FB_W; x += 12) {
+        fill_rect(fg, x, 156, 11, HUD_Y - 156, ((x / 12) & 1) ? pack_rgba(88, 52, 26, 255) : pack_rgba(74, 44, 22, 255));
+        fill_rect(fg, x + 11, 156, 1, HUD_Y - 156, pack_rgba(38, 20, 10, 255));
+    }
+    /* Horizontal dark iron foot/bar trim */
+    fill_rect(fg, 0, 178, FB_W, 3, pack_rgba(42, 46, 54, 255));
+    /* Gleaming copper craft tap towers on both ends */
+    for (int side = 0; side < 2; side++) {
+        int tx = side ? 378 : 26;
+        fill_rect(fg, tx, 124, 22, 22, pack_rgba(196, 122, 62, 255));
+        fill_rect(fg, tx + 2, 124, 4, 22, pack_rgba(242, 184, 118, 255));
+        draw_rect_outline(fg, tx, 124, 22, 22, pack_rgba(72, 38, 16, 255));
+        fill_rect(fg, tx + 4, 114, 4, 10, pack_rgba(34, 128, 72, 255));
+        fill_rect(fg, tx + 14, 114, 4, 10, pack_rgba(218, 168, 42, 255));
+    }
+    /* Wooden beer-flight paddles on the cedar rail */
+    fill_rect(fg, 146, 147, 22, 2, pack_rgba(212, 164, 96, 255));
+    fill_rect(fg, 258, 147, 22, 2, pack_rgba(212, 164, 96, 255));
+}
+
 static void build_title_bg(uint32_t *bg) {
     int x, i;
     draw_sky_grad(bg, 0, 156, pack_rgba(16, 26, 64, 255), pack_rgba(222, 128, 88, 255));
@@ -895,12 +1119,14 @@ static void build_tv_standby(uint32_t *bg) {
 void gfx_init(void) {
     int loc, y, x;
     if (gfx_ready) return;
+    build_resort(bg_cache[LOC_RESORT], fg_layer[LOC_RESORT]);
     build_trillium(bg_cache[LOC_TRILLIUM], fg_layer[LOC_TRILLIUM]);
     build_timberline(bg_cache[LOC_TIMBERLINE], fg_layer[LOC_TIMBERLINE]);
     build_ramona(bg_cache[LOC_RAMONA], fg_layer[LOC_RAMONA]);
     build_lostlake(bg_cache[LOC_LOSTLAKE], fg_layer[LOC_LOSTLAKE]);
     build_summit(bg_cache[LOC_SUMMIT], fg_layer[LOC_SUMMIT]);
     build_charlies(bg_cache[LOC_CHARLIES], fg_layer[LOC_CHARLIES]);
+    build_pub26(bg_cache[LOC_PUB26], fg_layer[LOC_PUB26]);
     for (loc = 0; loc < NUM_LOCATIONS; loc++) {
         int min_y = HUD_Y;
         for (y = 0; y < HUD_Y && min_y == HUD_Y; y++) {
@@ -1589,7 +1815,7 @@ static void draw_beer_mug(uint32_t *fb, int x, int y) {
     put_px(fb, x, y + 5, foam); /* foam drip */
 }
 
-static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame) {
+static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame, uint8_t stage_id) {
     int x = h->x, y = h->y;
     int hit_flash = (h->state == 1 && (frame & 2u));
 
@@ -1611,7 +1837,7 @@ static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame
         }
 
         case HT_BARTENDER: {
-            /* Friendly Charlie the Bartender: crisp apron, red bowtie, root beer tray! */
+            /* Friendly Charlie (Govt. Camp) or Pub 26 Server (Welches)! */
             static const char *const CHARLIE[16] = {
                 "....111111....",
                 "...12222221...",
@@ -1619,9 +1845,9 @@ static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame
                 "...13133131...",
                 "...13111131...", /* handlebar mustache */
                 "....133331....",
-                "...11455411...", /* red bowtie */
+                "...11455411...", /* bowtie / collar */
                 "..1444444441..",
-                ".141666666141.", /* white apron */
+                ".141666666141.", /* apron */
                 ".131666666131.",
                 ".111666666111.",
                 "...16666661...",
@@ -1630,20 +1856,22 @@ static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame
                 "...17711771...",
                 "...111..111...",
             };
+            int is_pub26 = (stage_id == BONUS_STAGE_PUB26);
             uint32_t pal[8] = {0};
             pal[1] = hit_flash ? pack_rgba(255, 255, 255, 255) : pack_rgba(24, 18, 16, 255);
-            pal[2] = pack_rgba(128, 76, 40, 255);  /* Hair */
-            pal[3] = pack_rgba(246, 204, 162, 255);/* Skin */
-            pal[4] = pack_rgba(52, 82, 128, 255);  /* Blue flannel shirt */
-            pal[5] = pack_rgba(226, 48, 48, 255);  /* Red bowtie */
-            pal[6] = pack_rgba(248, 248, 252, 255);/* White apron */
-            pal[7] = pack_rgba(58, 42, 32, 255);   /* Trousers */
+            pal[2] = is_pub26 ? pack_rgba(68, 42, 24, 255)   : pack_rgba(128, 76, 40, 255);  /* Hair */
+            pal[3] = pack_rgba(246, 204, 162, 255);                                          /* Skin */
+            pal[4] = is_pub26 ? pack_rgba(156, 56, 44, 255)  : pack_rgba(52, 82, 128, 255);  /* Shirt */
+            pal[5] = is_pub26 ? pack_rgba(242, 202, 72, 255) : pack_rgba(226, 48, 48, 255);  /* Collar/bowtie */
+            pal[6] = is_pub26 ? pack_rgba(38, 118, 66, 255)  : pack_rgba(248, 248, 252, 255);/* Apron */
+            pal[7] = pack_rgba(58, 42, 32, 255);                                             /* Trousers */
             draw_grid_sprite(fb, x - 2, y, CHARLIE, 16, 14, 2, 0, pal);
             /* Silver serving tray with frosted root beer */
             fill_rect(fb, x + 16, y + 16, 14, 2, pack_rgba(202, 214, 228, 255));
             fill_rect(fb, x + 20, y + 10, 5, 6, pack_rgba(138, 72, 32, 255));
             fill_rect(fb, x + 20, y + 9, 5, 2, pack_rgba(255, 252, 240, 255));
-            draw_text_center(fb, x + 12, y - 9, "CHARLIE", pack_rgba(142, 236, 152, 255), 1, pack_rgba(0, 0, 0, 255));
+            draw_text_center(fb, x + 12, y - 9, is_pub26 ? "SERVER" : "CHARLIE",
+                             pack_rgba(142, 236, 152, 255), 1, pack_rgba(0, 0, 0, 255));
             break;
         }
 
@@ -1661,6 +1889,31 @@ static void draw_heist_target(uint32_t *fb, const HeistTarget *h, uint32_t frame
             put_px(fb, x + 4, y + 4, salt);
             put_px(fb, x + 13, y + 5, salt);
             put_px(fb, x + 9, y + 11, salt);
+            break;
+        }
+
+        case HT_PIZZA: {
+            /* 18x18 hot Pub 26 pepperoni pizza slice! */
+            uint32_t out    = pack_rgba(62, 28, 12, 255);
+            uint32_t crust  = hit_flash ? pack_rgba(255, 255, 255, 255) : pack_rgba(218, 148, 58, 255);
+            uint32_t cheese = hit_flash ? pack_rgba(255, 255, 255, 255) : pack_rgba(252, 212, 72, 255);
+            uint32_t pep    = pack_rgba(212, 42, 36, 255);
+            /* Golden crust along top */
+            fill_rect(fb, x + 1, y + 1, 16, 4, crust);
+            draw_rect_outline(fb, x + 1, y + 1, 16, 4, out);
+            /* Melted cheese triangle */
+            for (int dy = 0; dy < 12; dy++) {
+                int half = 7 - (dy * 7) / 12;
+                if (half < 1) half = 1;
+                for (int dx = -half; dx <= half; dx++) {
+                    uint32_t c = (dx == -half || dx == half || dy == 11) ? out : cheese;
+                    put_px(fb, x + 9 + dx, y + 5 + dy, c);
+                }
+            }
+            /* Pepperoni spots */
+            fill_rect(fb, x + 6, y + 6, 3, 3, pep);
+            fill_rect(fb, x + 11, y + 7, 3, 3, pep);
+            fill_rect(fb, x + 8, y + 11, 2, 2, pep);
             break;
         }
 
@@ -1708,32 +1961,42 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
         uint8_t     show_beer;
     } StoryCardInfo;
     static const StoryCardInfo STORIES[NUM_STORIES] = {
-        { "PROLOGUE",  "THE MISSING COOLER",
+        { "PROLOGUE",  "WELCHES FAIRWAY RAID",
+          "MORNING AT MT. HOOD RESORT!",
+          "A 'SQUATCH CRASHED HOLE 18",
+          "AND RAN OFF WITH THE COOLER!",
+          LOC_RESORT, 0 },
+        { "BONUS 1",   "PUB 26 PATIO HEIST",
+          "HE DASHED ACROSS HWY 26",
+          "TO PUB 26 FOR COLD PINTS!",
+          "SAVE THE BEER! SPARE STAFF!",
+          LOC_PUB26, 1 },
+        { "CHAPTER 2", "UP HIGHWAY 26",
           "DAWN AT TRILLIUM LAKE.",
-          "A SHAGGY BANDIT RAIDED THE",
-          "RANGER'S COOLER & RAN!",
+          "WE SPOTTED WET FOOTPRINTS",
+          "LEADING PAST THE DOCK!",
           LOC_TRILLIUM, 0 },
-        { "CHAPTER 2", "TRACKS IN THE SNOW",
+        { "CHAPTER 3", "TRACKS IN THE SNOW",
           "GIANT PRINTS BY TIMBERLINE!",
           "HE'S HEADED STRAIGHT DOWN",
           "TOWARD GOVERNMENT CAMP.",
           LOC_TIMBERLINE, 0 },
-        { "BONUS 1",   "CHARLIE'S BAR HEIST",
+        { "BONUS 2",   "CHARLIE'S BAR HEIST",
           "THE 'SQUATCH SLIPPED INTO",
           "CHARLIE'S FOR A COLD PINT!",
           "SAVE THE BEER! SPARE CHARLIE!",
           LOC_CHARLIES, 1 },
-        { "CHAPTER 3", "CUT OFF AT THE TAP",
+        { "CHAPTER 4", "CUT OFF AT THE TAP",
           "THIRSTY & GRUMPY, HE BOLTED",
           "DOWN THE TRAIL TO RAMONA",
           "FALLS. FOLLOW THE MIST!",
           LOC_RAMONA, 0 },
-        { "BONUS 2",   "HUCKLEBERRY RANGE",
+        { "BONUS 3",   "HUCKLEBERRY RANGE",
           "FLYING CLAYS & PIE TINS!",
           "WARM UP YOUR AIM BEFORE",
           "NIGHT FALLS ON MT. HOOD.",
           LOC_RAMONA, 0 },
-        { "CHAPTER 4", "ONE LAST CAMPFIRE",
+        { "CHAPTER 5", "ONE LAST CAMPFIRE",
           "MOONLIGHT AT LOST LAKE.",
           "HIKERS SAW THE ALPHA CLAN",
           "GATHERING BY THE EMBERS!",
@@ -1744,8 +2007,8 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
           "THE COOLER. SHOOT SNOWBALLS!",
           LOC_SUMMIT, 0 },
         { "EPILOGUE",  "LEGEND OF MT. HOOD",
-          "COOLER SAVED! CHARLIE POURED",
-          "ROOT BEERS ON THE HOUSE.",
+          "COOLER SAVED! FROM WELCHES",
+          "TO CHARLIE'S, DRINKS ON US.",
           "WAIT... WHO TOOK THE LAST ONE?",
           LOC_CHARLIES, 1 },
     };
@@ -1763,7 +2026,8 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
     draw_rect_outline(fb, 22, 28, 383, 184, pack_rgba(104, 72, 32, 255));
 
     /* Top chapter ribbon */
-    fill_rect(fb, 34, 18, 110, 18, (sid == STORY_CHARLIES || sid == STORY_BERRY)
+    int is_bonus_card = (sid == STORY_PUB26 || sid == STORY_CHARLIES || sid == STORY_BERRY);
+    fill_rect(fb, 34, 18, 110, 18, is_bonus_card
               ? pack_rgba(156, 72, 26, 255) : pack_rgba(40, 102, 62, 255));
     draw_rect_outline(fb, 34, 18, 110, 18, pack_rgba(255, 226, 128, 255));
     draw_text_center(fb, 89, 23, st->tag, pack_rgba(255, 248, 220, 255), 1, 0);
@@ -1785,8 +2049,8 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
     } else if (sid == STORY_BERRY) {
         HeistTarget clay = { .active = 1, .kind = HT_CLAY_BERRY, .x = (int16_t)(px + 34), .y = (int16_t)(py + 46) };
         HeistTarget pie  = { .active = 1, .kind = HT_CLAY_PIE,   .x = (int16_t)(px + 86), .y = (int16_t)(py + 30) };
-        draw_heist_target(fb, &clay, g->frame);
-        draw_heist_target(fb, &pie, g->frame);
+        draw_heist_target(fb, &clay, g->frame, BONUS_STAGE_BERRY);
+        draw_heist_target(fb, &pie, g->frame, BONUS_STAGE_BERRY);
     } else {
         draw_squatch_sprite(fb, px + 58, py + 62, (sid == STORY_TIMBERLINE) ? ENT_SILVERBACK : ENT_BROWN,
                             SQ_LOOK, (uint8_t)g->frame, 0, 0);
@@ -1800,7 +2064,9 @@ static void draw_story_card(const Game *g, uint32_t *fb) {
     draw_text(fb, 194, 98,  st->l2, pack_rgba(218, 228, 244, 255), 1, 0);
     draw_text(fb, 194, 114, st->l3, pack_rgba(255, 222, 146, 255), 1, 0);
 
-    if (sid == STORY_CHARLIES) {
+    if (sid == STORY_PUB26) {
+        draw_text(fb, 194, 142, "20 SEC  -  SPARE THE SERVER!", pack_rgba(128, 232, 255, 255), 1, 0);
+    } else if (sid == STORY_CHARLIES) {
         draw_text(fb, 194, 142, "20 SEC  -  SPARE CHARLIE!", pack_rgba(128, 232, 255, 255), 1, 0);
     } else if (sid == STORY_BERRY) {
         draw_text(fb, 194, 142, "20 SEC  -  HIT 12+ FOR BONUS", pack_rgba(128, 232, 255, 255), 1, 0);
@@ -1851,7 +2117,21 @@ static void draw_boss_hp_bar(const Game *g, uint32_t *fb) {
 static void draw_ambient_fx(const Game *g, uint32_t *fb) {
     uint32_t f = g->frame;
     int i;
-    if (g->cur_loc == LOC_LOSTLAKE) {
+    if (g->cur_loc == LOC_RESORT) {
+        /* Fluttering red 18th-hole golf flag on the green */
+        int wave = (int)((f / 10u) & 1u);
+        fill_rect(fb, 295, 95, 12, 7, pack_rgba(224, 46, 42, 255));
+        fill_rect(fb, 307, 96 + wave, 5, 5, pack_rgba(224, 46, 42, 255));
+        fill_rect(fb, 295, 95, 12, 1, pack_rgba(255, 126, 118, 255));
+        /* Soft morning dew glints on the fairway */
+        for (i = 0; i < 6; i++) {
+            if (((f / 12u + (uint32_t)i) & 3u) == 0u) {
+                int gx = 48 + (i * 58) % 330;
+                int gy = 128 + (i * 9) % 24;
+                put_px(fb, gx, gy, pack_rgba(255, 252, 212, 255));
+            }
+        }
+    } else if (g->cur_loc == LOC_LOSTLAKE) {
         /* Crackling campfire flames */
         for (i = 0; i < 5; i++) {
             int fx = 260 + i * 7;
@@ -1913,6 +2193,19 @@ static void draw_ambient_fx(const Game *g, uint32_t *fb) {
             fill_rect(fb, bx - 1, by, 3, 3, bc);
             if (glow) fill_rect_blend(fb, bx - 3, by - 2, 7, 7, 255, 212, 92, 65);
         }
+    } else if (g->cur_loc == LOC_PUB26) {
+        /* Warm twinkling golden Edison bulbs across Pub 26's cedar patio arch */
+        for (i = 0; i < 9; i++) {
+            int bx = 104 + i * 28;
+            int by = 35 + (int)(5.0f * sinf((float)(bx - 92) * 0.028f));
+            int glow = ((f / 12u + (uint32_t)i) & 1u);
+            uint32_t bc = glow ? pack_rgba(255, 240, 162, 255) : pack_rgba(242, 174, 62, 255);
+            fill_rect(fb, bx - 1, by, 3, 3, bc);
+            if (glow) fill_rect_blend(fb, bx - 3, by - 2, 7, 7, 255, 206, 86, 68);
+        }
+        /* Subtle drifting patio hearth wisp */
+        int wx = 128 + (int)((f / 4u) % 160u);
+        fill_rect_blend(fb, wx, 118, 20, 3, 255, 218, 176, 48);
     }
 }
 
@@ -1921,22 +2214,42 @@ static void draw_ambient_fx(const Game *g, uint32_t *fb) {
  * ============================================================================ */
 
 static const char *const LOC_NAME[NUM_LOCATIONS] = {
+    "MT. HOOD RESORT",
     "TRILLIUM LAKE",
     "TIMBERLINE LODGE",
     "RAMONA FALLS",
     "LOST LAKE CAMP",
     "SUMMIT RIDGE",
     "CHARLIE'S BAR",
+    "PUB 26 WELCHES",
 };
 
 static const char *const LOC_SUB[NUM_LOCATIONS] = {
+    "WELCHES GOLF",
     "DAWN MIST",
     "ALPINE SNOW",
     "EMERALD FALLS",
     "MOONLIT CAMP",
     "BLIZZARD BOSS",
     "GOVT. CAMP",
+    "HWY 26 PATIO",
 };
+
+static int bonus_stage_is_pub(uint8_t id) {
+    return (id == BONUS_STAGE_PUB26 || id == BONUS_STAGE_CHARLIE);
+}
+
+static const char *bonus_stage_short_name(uint8_t id) {
+    if (id == BONUS_STAGE_PUB26) return "PUB 26 WELCHES";
+    if (id == BONUS_STAGE_CHARLIE) return "CHARLIE'S BAR";
+    return "HUCKLEBERRY";
+}
+
+static const char *bonus_stage_hud_title(uint8_t id) {
+    if (id == BONUS_STAGE_PUB26) return "BONUS: PUB 26 BEER HEIST";
+    if (id == BONUS_STAGE_CHARLIE) return "BONUS: CHARLIE'S BAR HEIST";
+    return "BONUS: HUCKLEBERRY RANGE";
+}
 
 static void draw_player_hud_box_2p(const Game *g, uint32_t *fb, int pid, int bx, int by) {
     const PlayerState *pl = &g->p[pid];
@@ -1998,13 +2311,14 @@ static void draw_hud(const Game *g, uint32_t *fb) {
         draw_rect_outline(fb, 136, 195, 155, 42, gold);
         if (g->state == ST_BONUS_PLAY || g->state == ST_BONUS_END) {
             uint8_t sec = (uint8_t)((g->bonus_timer + 59) / 60);
+            int is_pub = bonus_stage_is_pub(g->bonus_stage_id);
             uint32_t tcol = (sec <= 5 && (g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 232, 112, 255);
             draw_text_center(fb, 213, 198,
-                             g->bonus_stage_id == 0 ? "CHARLIE'S BAR" : "HUCKLEBERRY",
+                             bonus_stage_short_name(g->bonus_stage_id),
                              pack_rgba(255, 226, 128, 255), 1, 0);
             snprintf(buf, sizeof(buf), "%02uS", (unsigned)sec);
             draw_text_center(fb, 213, 209, buf, tcol, 2, pack_rgba(0, 0, 0, 255));
-            snprintf(buf, sizeof(buf), g->bonus_stage_id == 0 ? "SAVED:%u MISS:%u" : "HITS:%u MISS:%u",
+            snprintf(buf, sizeof(buf), is_pub ? "SAVED:%u MISS:%u" : "HITS:%u MISS:%u",
                      (unsigned)g->bonus_saved, (unsigned)g->bonus_missed);
             draw_text_center(fb, 213, 227, buf, pack_rgba(190, 228, 255, 255), 1, 0);
         } else if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY || g->state == ST_BOSS_VICTORY || g->cur_loc == LOC_SUMMIT) {
@@ -2078,13 +2392,14 @@ static void draw_hud(const Game *g, uint32_t *fb) {
 
     if (g->state == ST_BONUS_PLAY || g->state == ST_BONUS_END) {
         uint8_t sec = (uint8_t)((g->bonus_timer + 59) / 60);
+        int is_pub = bonus_stage_is_pub(g->bonus_stage_id);
         uint32_t tcol = (sec <= 5 && (g->frame & 8) == 0) ? pack_rgba(255, 92, 76, 255) : pack_rgba(255, 232, 112, 255);
         draw_text_center(fb, 202, 200,
-                         g->bonus_stage_id == 0 ? "BONUS: CHARLIE'S BAR HEIST" : "BONUS: HUCKLEBERRY RANGE",
+                         bonus_stage_hud_title(g->bonus_stage_id),
                          pack_rgba(255, 226, 128, 255), 1, 0);
         snprintf(buf, sizeof(buf), "TIME %02uS", (unsigned)sec);
         draw_text(fb, 114, 214, buf, tcol, 2, pack_rgba(0, 0, 0, 255));
-        snprintf(buf, sizeof(buf), g->bonus_stage_id == 0 ? "SAVED:%u" : "HITS:%u", (unsigned)g->bonus_saved);
+        snprintf(buf, sizeof(buf), is_pub ? "SAVED:%u" : "HITS:%u", (unsigned)g->bonus_saved);
         draw_text(fb, 228, 218, buf, pack_rgba(148, 236, 168, 255), 1, 0);
     } else if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY || g->state == ST_BOSS_VICTORY || g->cur_loc == LOC_SUMMIT) {
         draw_text_center(fb, 202, 200, "SUMMIT RIDGE - BOSS FINALE", pack_rgba(164, 218, 255, 255), 1, 0);
@@ -2165,7 +2480,7 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         draw_rect_outline(fb, 42, 8, 343, 36, pack_rgba(238, 192, 86, 255));
         draw_rect_outline(fb, 44, 10, 339, 32, pack_rgba(92, 68, 32, 255));
         draw_text_center(fb, FB_W / 2, 14, "MT. HOOD 'SQUATCH HUNTER", pack_rgba(255, 228, 128, 255), 2, pack_rgba(0, 0, 0, 255));
-        draw_text_center(fb, FB_W / 2, 33, "WII U V5 - STORY & BONUS STAGES", pack_rgba(226, 232, 244, 255), 1, 0);
+        draw_text_center(fb, FB_W / 2, 33, "WII U V6 - WELCHES TO SUMMIT", pack_rgba(226, 232, 244, 255), 1, 0);
 
         if (g->state == ST_TITLE) {
             uint32_t wood   = pack_rgba(116, 68, 38, 255);
@@ -2212,7 +2527,7 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                 }
             }
         } else {
-            /* Location Select: 4 Tour postcard tiles + 2 Bonus Stage cards + Summit Ridge Boss */
+            /* Location Select: 5 Tour postcard tiles + 3 Bonus Stage cards + Summit Ridge Boss */
             for (i = 0; i < NUM_TOUR_LOCATIONS; i++) {
                 Rect r = BTN_LOC_CARD[i];
                 int sx, sy;
@@ -2231,7 +2546,34 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                 draw_text_center(fb, r.x + r.w / 2, r.y + r.h - 9, LOC_SUB[i], pack_rgba(196, 210, 228, 255), 1, 0);
             }
 
-            /* Bonus Stage 1: Charlie's Bar (Govt. Camp) */
+            /* Bonus Stage 1: Pub 26 (Welches) */
+            {
+                Rect r = BTN_LOC_PUB26;
+                int unlocked = (g->save.flags & SAVE_FLAG_PUB26_UNLOCKED) ? 1 : 0;
+                uint32_t border = (g->hover_btn == 8) ? pack_rgba(255, 242, 132, 255)
+                                                      : (unlocked ? pack_rgba(255, 196, 86, 255) : pack_rgba(110, 120, 138, 255));
+                fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
+                if (unlocked) {
+                    int tw = 28;
+                    for (int sy = 0; sy < r.h; sy++) {
+                        int src_y = (sy * HUD_Y) / r.h;
+                        for (int sx = 0; sx < tw; sx++) {
+                            int src_x = (sx * FB_W) / tw;
+                            put_px(fb, r.x + sx, r.y + sy, bg_cache[LOC_PUB26][src_y * FB_W + src_x]);
+                        }
+                    }
+                    fill_rect(fb, r.x + tw, r.y, r.w - tw, r.h, pack_rgba(44, 58, 34, 255));
+                    draw_text_center(fb, r.x + tw + (r.w - tw) / 2, r.y + 8,  "PUB 26 WELCHES", pack_rgba(255, 228, 128, 255), 1, 0);
+                    draw_text_center(fb, r.x + tw + (r.w - tw) / 2, r.y + 19, "BEER HEIST",     pack_rgba(182, 240, 168, 255), 1, 0);
+                } else {
+                    fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(24, 28, 38, 255));
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 8,  "PUB 26 - LOCKED",    pack_rgba(160, 170, 188, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 19, "CLEAR R1 TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
+                }
+                draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
+            }
+
+            /* Bonus Stage 2: Charlie's Bar (Govt. Camp) */
             {
                 Rect r = BTN_LOC_CHARLIE;
                 int unlocked = (g->save.flags & SAVE_FLAG_CHARLIE_UNLOCKED) ? 1 : 0;
@@ -2239,25 +2581,26 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                                                       : (unlocked ? pack_rgba(255, 178, 72, 255) : pack_rgba(110, 120, 138, 255));
                 fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
                 if (unlocked) {
+                    int tw = 28;
                     for (int sy = 0; sy < r.h; sy++) {
                         int src_y = (sy * HUD_Y) / r.h;
-                        for (int sx = 0; sx < 44; sx++) {
-                            int src_x = (sx * FB_W) / 44;
+                        for (int sx = 0; sx < tw; sx++) {
+                            int src_x = (sx * FB_W) / tw;
                             put_px(fb, r.x + sx, r.y + sy, bg_cache[LOC_CHARLIES][src_y * FB_W + src_x]);
                         }
                     }
-                    fill_rect(fb, r.x + 44, r.y, r.w - 44, r.h, pack_rgba(58, 30, 18, 255));
-                    draw_text_center(fb, r.x + 112, r.y + 5,  "CHARLIE'S BAR", pack_rgba(255, 226, 118, 255), 1, 0);
-                    draw_text_center(fb, r.x + 112, r.y + 15, "BONUS: BEER HEIST", pack_rgba(255, 184, 122, 255), 1, 0);
+                    fill_rect(fb, r.x + tw, r.y, r.w - tw, r.h, pack_rgba(58, 30, 18, 255));
+                    draw_text_center(fb, r.x + tw + (r.w - tw) / 2, r.y + 8,  "CHARLIE'S BAR", pack_rgba(255, 226, 118, 255), 1, 0);
+                    draw_text_center(fb, r.x + tw + (r.w - tw) / 2, r.y + 19, "BEER HEIST",    pack_rgba(255, 184, 122, 255), 1, 0);
                 } else {
                     fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(24, 28, 38, 255));
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 5,  "CHARLIE'S BAR (LOCKED)", pack_rgba(160, 170, 188, 255), 1, 0);
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 15, "CLEAR R2 TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 8,  "CHARLIE'S LOCKED",   pack_rgba(160, 170, 188, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 19, "CLEAR R3 TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
                 }
                 draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
             }
 
-            /* Bonus Stage 2: Huckleberry Clay Shoot */
+            /* Bonus Stage 3: Huckleberry Clay Shoot */
             {
                 Rect r = BTN_LOC_BERRY;
                 int unlocked = (g->save.flags & SAVE_FLAG_BERRY_UNLOCKED) ? 1 : 0;
@@ -2266,21 +2609,21 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                 fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
                 if (unlocked) {
                     fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(46, 26, 68, 255));
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 5,  "HUCKLEBERRY RANGE", pack_rgba(224, 182, 255, 255), 1, 0);
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 15, "BONUS: CLAY SHOOT", pack_rgba(255, 224, 118, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 8,  "HUCKLEBERRY", pack_rgba(224, 182, 255, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 19, "CLAY SHOOT",  pack_rgba(255, 224, 118, 255), 1, 0);
                 } else {
                     fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(24, 28, 38, 255));
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 5,  "HUCKLEBERRY (LOCKED)", pack_rgba(160, 170, 188, 255), 1, 0);
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 15, "CLEAR R3 TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 8,  "BERRY - LOCKED",     pack_rgba(160, 170, 188, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 19, "CLEAR R4 TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
                 }
                 draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
             }
 
-            /* Summit Ridge Boss Finale (unlocked via SD save after beating 4-stage Tour) */
+            /* Summit Ridge Boss Finale (unlocked via SD save after beating 5-stage Tour) */
             {
                 Rect r = BTN_LOC_SUMMIT;
                 int unlocked = (g->save.flags & SAVE_FLAG_BOSS_UNLOCKED) ? 1 : 0;
-                uint32_t border = (g->hover_btn == 4) ? pack_rgba(255, 242, 132, 255)
+                uint32_t border = (g->hover_btn == 9) ? pack_rgba(255, 242, 132, 255)
                                                       : (unlocked ? pack_rgba(148, 220, 255, 255) : pack_rgba(110, 120, 138, 255));
                 fill_rect(fb, r.x + 2, r.y + 2, r.w, r.h, pack_rgba(0, 0, 0, 255));
                 if (unlocked) {
@@ -2298,8 +2641,8 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                     draw_text_center(fb, r.x + 173, r.y + 17, "UNLOCKED! TAP TO CHALLENGE", pack_rgba(255, 228, 128, 255), 1, 0);
                 } else {
                     fill_rect(fb, r.x, r.y, r.w, r.h, pack_rgba(24, 28, 38, 255));
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 5,  "SUMMIT RIDGE BOSS (LOCKED)", pack_rgba(160, 170, 188, 255), 1, 0);
-                    draw_text_center(fb, r.x + r.w / 2, r.y + 17, "BEAT 4-STAGE TOUR TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 5,  "SUMMIT RIDGE BOSS - LOCKED", pack_rgba(160, 170, 188, 255), 1, 0);
+                    draw_text_center(fb, r.x + r.w / 2, r.y + 17, "BEAT 5-STAGE TOUR TO UNLOCK", pack_rgba(232, 184, 96, 255), 1, 0);
                 }
                 draw_rect_outline(fb, r.x, r.y, r.w, r.h, border);
             }
@@ -2335,8 +2678,8 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
         } else if (g->state == ST_BONUS_PLAY) {
             for (i = 0; i < MAX_HEIST; i++) {
                 const HeistTarget *h = &g->heist[i];
-                if (!h->active || h->kind == HT_PRETZEL) continue;
-                draw_heist_target(fb, h, g->frame);
+                if (!h->active || h->kind == HT_PRETZEL || h->kind == HT_PIZZA) continue;
+                draw_heist_target(fb, h, g->frame, g->bonus_stage_id);
             }
         } else if (g->state == ST_BOSS_INTRO || g->state == ST_BOSS_PLAY) {
             draw_boss_sprite(fb, &g->boss);
@@ -2365,11 +2708,11 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
             }
         }
 
-        /* Flying tavern pretzels & airborne Bonus Targets fly IN FRONT of cover! */
+        /* Flying tavern pretzels, pizza slices & airborne Bonus Targets fly IN FRONT of cover! */
         if (g->state == ST_BONUS_PLAY) {
             for (i = 0; i < MAX_HEIST; i++) {
-                if (g->heist[i].active && g->heist[i].kind == HT_PRETZEL) {
-                    draw_heist_target(fb, &g->heist[i], g->frame);
+                if (g->heist[i].active && (g->heist[i].kind == HT_PRETZEL || g->heist[i].kind == HT_PIZZA)) {
+                    draw_heist_target(fb, &g->heist[i], g->frame, g->bonus_stage_id);
                 }
             }
         }
@@ -2426,13 +2769,14 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                     }
                 }
             } else if (g->state == ST_BONUS_END) {
-                int perfect = (g->bonus_stage_id == 0)
+                int is_pub = bonus_stage_is_pub(g->bonus_stage_id);
+                int perfect = is_pub
                               ? (g->bonus_missed == 0 && g->bonus_saved > 0)
                               : (g->bonus_saved >= 12);
                 draw_text_center(fb, FB_W / 2, 48,
                                  perfect ? "PERFECT BONUS!" : "BONUS COMPLETE!",
                                  pack_rgba(255, 228, 86, 255), 2, pack_rgba(0, 0, 0, 255));
-                if (g->bonus_stage_id == 0) {
+                if (is_pub) {
                     snprintf(buf, sizeof(buf), "SAVED:%u  STOLEN:%u",
                              (unsigned)g->bonus_saved, (unsigned)g->bonus_missed);
                 } else {
@@ -2441,9 +2785,9 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                 }
                 draw_text_center(fb, FB_W / 2, 72, buf, pack_rgba(255, 255, 255, 255), 1, 0);
                 if (g->bonus_just_unlocked) {
-                    draw_text_center(fb, FB_W / 2, 88,
-                                     g->bonus_stage_id == 0 ? "CHARLIE'S BAR UNLOCKED!" : "HUCKLEBERRY UNLOCKED!",
-                                     pack_rgba(148, 236, 168, 255), 1, 0);
+                    const char *ul = (g->bonus_stage_id == BONUS_STAGE_PUB26) ? "PUB 26 UNLOCKED!"
+                                   : (g->bonus_stage_id == BONUS_STAGE_CHARLIE ? "CHARLIE'S BAR UNLOCKED!" : "HUCKLEBERRY UNLOCKED!");
+                    draw_text_center(fb, FB_W / 2, 88, ul, pack_rgba(148, 236, 168, 255), 1, 0);
                 } else if (perfect) {
                     draw_text_center(fb, FB_W / 2, 88,
                                      g->num_players == 2 ? "BONUS +2500 EACH!" : "BONUS +5000 PTS!",
@@ -2481,9 +2825,10 @@ void gfx_render_game(const Game *g, uint32_t *fb) {
                                      pack_rgba(255, 255, 255, 255), 1, 0);
                 } else if (g->round_hits >= g->round_quota) {
                     const char *nxt = "NEXT MT. HOOD LOCATION";
-                    if ((g->round_num % 5) == 4) nxt = "APPROACHING SUMMIT BOSS!";
+                    if (g->cur_loc == LOC_RESORT) nxt = "NEXT: PUB 26 WELCHES BONUS!";
                     else if (g->cur_loc == LOC_TIMBERLINE) nxt = "NEXT: CHARLIE'S BAR BONUS!";
                     else if (g->cur_loc == LOC_RAMONA) nxt = "NEXT: HUCKLEBERRY RANGE!";
+                    else if (g->cur_loc == LOC_LOSTLAKE) nxt = "APPROACHING SUMMIT BOSS!";
                     draw_text_center(fb, FB_W / 2, 52, "ROUND CLEAR!", pack_rgba(132, 236, 138, 255), 2, pack_rgba(0, 0, 0, 255));
                     draw_text_center(fb, FB_W / 2, 78, nxt, pack_rgba(255, 255, 255, 255), 1, 0);
                 } else {
@@ -2608,7 +2953,7 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
         if (g->state == ST_BONUS_PLAY || g->state == ST_BONUS_END) {
             uint8_t sec = (uint8_t)((g->bonus_timer + 59) / 60);
             snprintf(buf, sizeof(buf), "%s  -  %02uS",
-                     g->bonus_stage_id == 0 ? "CHARLIE'S BAR" : "HUCKLEBERRY",
+                     bonus_stage_short_name(g->bonus_stage_id),
                      (unsigned)sec);
         } else if (g->mode == MODE_BLITZ) {
             uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
@@ -2652,7 +2997,7 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
         }
 
         if (g->state == ST_BONUS_PLAY || g->state == ST_BONUS_END) {
-            snprintf(buf, sizeof(buf), g->bonus_stage_id == 0 ? "SAVED:%u  STOLEN:%u" : "CLAYS:%u  MISS:%u",
+            snprintf(buf, sizeof(buf), bonus_stage_is_pub(g->bonus_stage_id) ? "SAVED:%u  STOLEN:%u" : "CLAYS:%u  MISS:%u",
                      (unsigned)g->bonus_saved, (unsigned)g->bonus_missed);
             draw_text_center(fb, FB_W / 2, 170, buf, pack_rgba(255, 224, 128, 255), 1, 0);
         } else if (g->cur_loc == LOC_SUMMIT) {
@@ -2685,7 +3030,7 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
     if (g->state == ST_BONUS_PLAY || g->state == ST_BONUS_END) {
         uint8_t sec = (uint8_t)((g->bonus_timer + 59) / 60);
         snprintf(buf, sizeof(buf), "BONUS: %s  -  %02uS",
-                 g->bonus_stage_id == 0 ? "CHARLIE'S BAR" : "HUCKLEBERRY", (unsigned)sec);
+                 bonus_stage_short_name(g->bonus_stage_id), (unsigned)sec);
     } else if (g->mode == MODE_BLITZ) {
         uint8_t sec = (uint8_t)((g->blitz_timer + 59) / 60);
         snprintf(buf, sizeof(buf), "60S BLITZ  -  TIME %02uS  -  %s", (unsigned)sec, LOC_NAME[g->cur_loc]);
@@ -2715,7 +3060,7 @@ void gfx_render_drc_status(const Game *g, uint32_t *fb) {
     snprintf(buf, sizeof(buf), "SCORE: %07u     STREAK: X%u", (unsigned)p1->score, (unsigned)game_streak_mult(p1->streak));
     draw_text_center(fb, FB_W / 2, 150, buf, pack_rgba(255, 255, 255, 255), 1, 0);
     if (g->state == ST_BONUS_PLAY || g->state == ST_BONUS_END) {
-        snprintf(buf, sizeof(buf), g->bonus_stage_id == 0 ? "SAVED:%u  STOLEN:%u" : "CLAYS:%u  MISS:%u",
+        snprintf(buf, sizeof(buf), bonus_stage_is_pub(g->bonus_stage_id) ? "SAVED:%u  STOLEN:%u" : "CLAYS:%u  MISS:%u",
                  (unsigned)g->bonus_saved, (unsigned)g->bonus_missed);
         draw_text_center(fb, FB_W / 2, 170, buf, pack_rgba(255, 224, 128, 255), 1, 0);
     } else if (g->cur_loc == LOC_SUMMIT) {

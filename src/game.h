@@ -10,12 +10,13 @@
 
 /* Game modes */
 typedef enum {
-    MODE_TOUR_1SQ = 0,      /* Classic 1-Sasquatch 4-location tour -> Bonus Stages -> Boss Finale */
-    MODE_TOUR_2SQ = 1,      /* Classic 2-Sasquatch 4-location tour -> Bonus Stages -> Boss Finale */
+    MODE_TOUR_1SQ = 0,      /* Classic 1-Sasquatch 5-location tour -> 3 Bonus Stages -> Boss Finale */
+    MODE_TOUR_2SQ = 1,      /* Classic 2-Sasquatch 5-location tour -> 3 Bonus Stages -> Boss Finale */
     MODE_BLITZ    = 2,      /* 60-Second 'Squatch Blitz high-score rush (or 2P Versus!) */
     MODE_BOSS     = 3,      /* Direct Summit Ridge Alpha 'Squatch Boss battle (from Location Select) */
     MODE_BONUS_CHARLIE = 4, /* Direct replay: Charlie's Bar Beer Heist (Govt. Camp) */
-    MODE_BONUS_BERRY   = 5  /* Direct replay: Huckleberry Clay Shoot */
+    MODE_BONUS_BERRY   = 5, /* Direct replay: Huckleberry Clay Shoot */
+    MODE_BONUS_PUB26   = 6  /* Direct replay: Pub 26 Beer Heist (Welches) */
 } GameMode;
 
 /* Game states */
@@ -27,7 +28,7 @@ typedef enum {
     ST_WAVE_PLAY,
     ST_WAVE_END,
     ST_ROUND_END,
-    ST_BONUS_PLAY,          /* 20-second arcade Bonus Stage (Charlie's Bar / Huckleberry) */
+    ST_BONUS_PLAY,          /* 20-second arcade Bonus Stage (Pub 26 / Charlie's / Huckleberry) */
     ST_BONUS_END,           /* Bonus Stage tally & unlock banner */
     ST_BOSS_INTRO,
     ST_BOSS_PLAY,
@@ -35,41 +36,53 @@ typedef enum {
     ST_GAMEOVER
 } GameState;
 
+/* Bonus Stage identifiers */
+typedef enum {
+    BONUS_STAGE_PUB26   = 0, /* Pub 26 Beer Heist (Welches, after R1 Resort) */
+    BONUS_STAGE_CHARLIE = 1, /* Charlie's Bar Beer Heist (Govt. Camp, after R3 Timberline) */
+    BONUS_STAGE_BERRY   = 2  /* Huckleberry Clay Shoot (Ramona Falls, after R4 Ramona) */
+} BonusStageId;
+
 /* Comic story card beats */
 typedef enum {
-    STORY_INTRO = 0,
-    STORY_TIMBERLINE,
-    STORY_CHARLIES,
-    STORY_RAMONA,
-    STORY_BERRY,
-    STORY_LOSTLAKE,
-    STORY_SUMMIT,
-    STORY_ENDING,
+    STORY_INTRO = 0,     /* Prologue: Mt. Hood Oregon Resort (Welches Golf) */
+    STORY_PUB26,         /* Bonus 1: Pub 26 Patio Heist (Welches) */
+    STORY_TRILLIUM,      /* Chapter 2: Up Highway 26 to Trillium Lake */
+    STORY_TIMBERLINE,    /* Chapter 3: Tracks in the Snow at Timberline */
+    STORY_CHARLIES,      /* Bonus 2: Charlie's Bar Heist (Govt. Camp) */
+    STORY_RAMONA,        /* Chapter 4: Cut Off at the Tap -> Ramona Falls */
+    STORY_BERRY,         /* Bonus 3: Huckleberry Range Clay Shoot */
+    STORY_LOSTLAKE,      /* Chapter 5: One Last Campfire at Lost Lake */
+    STORY_SUMMIT,        /* Finale: Summit Showdown */
+    STORY_ENDING,        /* Epilogue: Legend of Mt. Hood */
     NUM_STORIES
 } StoryId;
 
 /* Bonus stage target kinds */
 typedef enum {
-    HT_BEER_SQUATCH = 0,    /* 'Squatch stealing a cold pint at Charlie's Bar (+1000 x streak) */
+    HT_BEER_SQUATCH = 0,    /* 'Squatch stealing a cold pint (+1000 x streak) */
     HT_BEER_GOLD,           /* Fast Golden 'Squatch with double pints (+2500 x streak) */
-    HT_BARTENDER,           /* Friendly Charlie the bartender (DON'T SHOOT! -500) */
-    HT_PRETZEL,             /* Arc-tossed pretzel/coaster across the bar (+1500 x streak) */
+    HT_BARTENDER,           /* Friendly Charlie / Pub 26 Server (DON'T SHOOT! -500) */
+    HT_PRETZEL,             /* Arc-tossed pretzel across Charlie's Bar (+1500 x streak) */
+    HT_PIZZA,               /* Arc-tossed pepperoni pizza slice at Pub 26 (+1500 x streak) */
     HT_CLAY_BERRY,          /* Purple huckleberry clay disc (+800 x streak) */
     HT_CLAY_PIE             /* Fast golden huckleberry pie tin (+2000 x streak) */
 } HeistKind;
 
-/* Locations (4 Tour locations + Summit Ridge Boss + Charlie's Bar Govt. Camp) */
+/* Locations (5 Tour locations + Summit Ridge Boss + Charlie's Bar + Pub 26 Welches) */
 typedef enum {
-    LOC_TRILLIUM = 0,
+    LOC_RESORT = 0,
+    LOC_TRILLIUM,
     LOC_TIMBERLINE,
     LOC_RAMONA,
     LOC_LOSTLAKE,
     LOC_SUMMIT,
     LOC_CHARLIES,
+    LOC_PUB26,
     NUM_LOCATIONS
 } LocationId;
 
-#define NUM_TOUR_LOCATIONS 4
+#define NUM_TOUR_LOCATIONS 5
 
 /* Hybrid input mode (1P) */
 typedef enum {
@@ -168,6 +181,7 @@ typedef enum {
 #define SAVE_FLAG_BOSS_UNLOCKED    0x00000001u
 #define SAVE_FLAG_CHARLIE_UNLOCKED 0x00000002u
 #define SAVE_FLAG_BERRY_UNLOCKED   0x00000004u
+#define SAVE_FLAG_PUB26_UNLOCKED   0x00000008u
 
 typedef struct {
     int16_t  x, y;          /* Logical 427x240 Wii Remote IR cursor */
@@ -404,6 +418,7 @@ extern const Rect BTN_TITLE_LOC_2P;
 extern const Rect BTN_TITLE_MUTE;
 
 extern const Rect BTN_LOC_CARD[NUM_TOUR_LOCATIONS];
+extern const Rect BTN_LOC_PUB26;
 extern const Rect BTN_LOC_CHARLIE;
 extern const Rect BTN_LOC_BERRY;
 extern const Rect BTN_LOC_SUMMIT;
